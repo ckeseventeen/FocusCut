@@ -1,0 +1,120 @@
+import Foundation
+
+/// `project.json` 的模型（spec.md §6.2）。
+///
+/// 时间字段一律 `Int64` 微秒、字段名以 `Us` 结尾（D2）。
+public struct Project: Codable, Equatable, Sendable {
+
+    public var schemaVersion: Int
+    /// ISO 8601 UTC 字符串，例如 `2026-12-11T10:00:00Z`。
+    ///
+    /// 刻意用 `String` 而不是 `Date`：`Date` 的默认 Codable 策略会编码成数字，
+    /// 与 spec 里的字符串格式不一致，往返后 JSON 形状会变。
+    public var createdAt: String
+    public var state: ProjectState
+    public var canvas: Canvas
+    public var style: Style
+    public var tracks: [Track]
+    /// 源素材总时长（微秒）。
+    public var sourceDurationUs: Int64
+
+    public init(
+        schemaVersion: Int = AppConstants.schemaVersion,
+        createdAt: String,
+        state: ProjectState,
+        canvas: Canvas,
+        style: Style,
+        tracks: [Track],
+        sourceDurationUs: Int64
+    ) {
+        self.schemaVersion = schemaVersion
+        self.createdAt = createdAt
+        self.state = state
+        self.canvas = canvas
+        self.style = style
+        self.tracks = tracks
+        self.sourceDurationUs = sourceDurationUs
+    }
+}
+
+/// 工程状态机（D6）：`recording` → `finalizing` → `ready`。
+///
+/// 录制中断时停在 `recording`，由恢复流程补齐后推进。
+public enum ProjectState: String, Codable, Equatable, Sendable, CaseIterable {
+    case recording
+    case finalizing
+    case ready
+}
+
+/// 输出画布。
+public struct Canvas: Codable, Equatable, Sendable {
+    public var width: Int
+    public var height: Int
+    public var fps: Int
+
+    public init(width: Int, height: Int, fps: Int) {
+        self.width = width
+        self.height = height
+        self.fps = fps
+    }
+
+    /// 用画布帧率构造帧钟。
+    public var clock: FrameClock {
+        FrameClock(fps: fps)
+    }
+}
+
+/// 全局样式。
+public struct Style: Codable, Equatable, Sendable {
+    public var wallpaper: String
+    public var paddingPx: Int
+    public var cornerRadiusPx: Int
+    public var portraitMode: String
+    public var iosBezelEnabled: Bool
+
+    public init(
+        wallpaper: String,
+        paddingPx: Int,
+        cornerRadiusPx: Int,
+        portraitMode: String,
+        iosBezelEnabled: Bool
+    ) {
+        self.wallpaper = wallpaper
+        self.paddingPx = paddingPx
+        self.cornerRadiusPx = cornerRadiusPx
+        self.portraitMode = portraitMode
+        self.iosBezelEnabled = iosBezelEnabled
+    }
+}
+
+/// 轨道类型。
+///
+/// `systemAudio` 对应 spec §6.1 里的 `media/sys_audio.wav`；§6.2 的示例 tracks 没有列出它，
+/// 这里按 §6.1 的文件清单补上，取值待确认（见 tasks/handoff/T-02.md）。
+public enum TrackType: String, Codable, Equatable, Sendable, CaseIterable {
+    case macScreen = "mac_screen"
+    case iosScreen = "ios_screen"
+    case camera
+    case microphone
+    case systemAudio = "system_audio"
+}
+
+/// 一条独立录制的轨道。
+public struct Track: Codable, Equatable, Sendable {
+    public var id: String
+    public var type: TrackType
+    /// 设备名（摄像头、麦克风、iOS 设备）。Mac 屏幕轨没有这个字段。
+    public var device: String?
+    /// 相对工程包根目录的路径，例如 `media/mac_screen.mov`。
+    public var file: String
+    /// 该轨相对主机统一时钟的起始偏移（微秒）。正值表示这条轨开始得晚。
+    public var startOffsetUs: Int64
+
+    public init(id: String, type: TrackType, device: String? = nil, file: String, startOffsetUs: Int64) {
+        self.id = id
+        self.type = type
+        self.device = device
+        self.file = file
+        self.startOffsetUs = startOffsetUs
+    }
+}
