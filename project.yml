@@ -1,0 +1,61 @@
+# XcodeGen 工程描述 —— App target 的唯一配置来源。
+# 改完必须跑 `xcodegen generate`；.xcodeproj 不进仓库，禁止手改。
+# 对应锁定决策 D13。
+#
+# App target 直接编译 FocusCutCore/ 的源码，不通过 SwiftPM 包依赖：
+# `xcodebuild` 解析本地包时会调用 sandbox-exec，在受限环境（CI、agent 沙盒）里会被拒绝，
+# 导致整条构建链不可验证。源码级共享让 App 与 CLI 用同一份实现，且没有任何包解析步骤。
+
+name: FocusCut
+
+options:
+  bundleIdPrefix: local.focuscut
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+targets:
+  FocusCut:
+    type: application
+    platform: macOS
+    sources:
+      - path: FocusCutCore
+      - path: Capture
+      - path: Render
+      - path: AI
+      - path: UI
+    # Info.plist 由 XcodeGen 从这里生成（Supporting/Info.plist，不手改）。
+    # 权限描述必须写在 properties 里：Xcode 的 INFOPLIST_KEY_ 白名单不含
+    # NSScreenCaptureUsageDescription，用 INFOPLIST_KEY_ 声明会被静默丢弃。
+    info:
+      path: Supporting/Info.plist
+      properties:
+        CFBundleName: FocusCut
+        CFBundleDisplayName: FocusCut
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSMinimumSystemVersion: "14.0"
+        NSHighResolutionCapable: true
+        NSPrincipalClass: NSApplication
+        NSScreenCaptureUsageDescription: "FocusCut 需要屏幕录制权限才能采集 Mac 屏幕画面。"
+        NSCameraUsageDescription: "FocusCut 需要摄像头权限才能录制人像画面。"
+        NSMicrophoneUsageDescription: "FocusCut 需要麦克风权限才能录制口播音轨。"
+        NSAppleEventsUsageDescription: "FocusCut 需要辅助功能权限才能记录鼠标轨迹，用于自动缩放。"
+    settings:
+      base:
+        PRODUCT_NAME: FocusCut
+        PRODUCT_BUNDLE_IDENTIFIER: local.focuscut.FocusCut
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        COMBINE_HIDPI_IMAGES: YES
+        # D9：只给自己用，关闭 App Sandbox。
+        # 不声明 com.apple.security.app-sandbox 即为关闭；此处显式留空防止以后被误加回去。
+        CODE_SIGN_ENTITLEMENTS: ""
+        ENABLE_HARDENED_RUNTIME: NO
+        # 开发期固定本地签名身份（ad-hoc），避免签名漂移导致 TCC 授权被重置。
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""

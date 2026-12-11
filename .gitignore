@@ -1,0 +1,18 @@
+# XcodeGen 生成物，不进仓库（D13）
+*.xcodeproj/
+*.xcworkspace/
+Supporting/Info.plist
+
+# Xcode 用户态
+*.xcuserstate
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+
+# 真实样本与派生数据不入库
+samples/real/
+derived/
+
+# 系统与编辑器
+.DS_Store
