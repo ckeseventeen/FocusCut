@@ -2,28 +2,35 @@ import SwiftUI
 
 /// FocusCut App 入口。
 ///
-/// T-01 阶段只有最小骨架：验证 App target 能编译、签名与 Info.plist 配置正确。
-/// 菜单栏录制器与剪辑台由 W4 的界面任务卡落地（见 docs/ui.md）。
-///
-/// 注意：App target 直接编译 `FocusCutCore/` 的源码（见 project.yml 顶部说明），
-/// 所以这里不需要 `import FocusCutCore`，常量直接可见。
+/// T-22 阶段：界面骨架只接假数据（`Fixtures`），不接采集、渲染、转写、导出。
+/// 真实工程包读写由 W2 的 T-14 落地。
 @main
 struct FocusCutApp: App {
-    var body: some Scene {
-        WindowGroup("FocusCut") {
-            PlaceholderView()
-        }
-    }
-}
 
-private struct PlaceholderView: View {
-    var body: some View {
-        VStack(spacing: 12) {
-            Text("FocusCut")
-                .font(.largeTitle.weight(.semibold))
-            Text("工程骨架已就绪（schemaVersion \(AppConstants.schemaVersion)）")
-                .foregroundStyle(.secondary)
+    private let recorderModel: RecorderModel
+    private let editorModel: EditorModel
+    private let exportModel: ExportModel
+
+    init() {
+        // 离线渲染截图：渲染完直接退出，不启动界面。
+        if let directory = ShotRenderer.requestedOutputDirectory(arguments: CommandLine.arguments) {
+            ShotRenderer.renderAll(to: directory)
+            exit(0)
         }
-        .frame(minWidth: 420, minHeight: 260)
+
+        recorderModel = Fixtures.recorder()
+        editorModel = Fixtures.editor()
+        exportModel = Fixtures.export()
+    }
+
+    var body: some Scene {
+        MenuBarExtra("FocusCut", systemImage: "record.circle") {
+            MenuBarRecorderView(model: recorderModel)
+        }
+        .menuBarExtraStyle(.window)
+
+        WindowGroup("FocusCut 剪辑台") {
+            EditorView(model: editorModel, exportModel: exportModel)
+        }
     }
 }
