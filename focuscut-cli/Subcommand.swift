@@ -1,0 +1,161 @@
+import Foundation
+import FocusCutCore
+
+/// 子命令定义（spec.md §7.4）。
+enum Subcommand: String, CaseIterable {
+    case inspect
+    case validate
+    case measureSync = "measure-sync"
+    case measureCuts = "measure-cuts"
+    case transcribe
+    case roughCut = "rough-cut"
+    case export
+    case makeSample = "make-sample"
+
+    var summary: String {
+        switch self {
+        case .inspect: return "打印工程包结构、状态、轨道清单"
+        case .validate: return "校验 timeline.json，输出结构化错误"
+        case .measureSync: return "测量各轨时间偏移，输出 JSON"
+        case .measureCuts: return "测量切点处音频峰值跳变，输出 JSON"
+        case .transcribe: return "对 mic.wav 跑转写，写 transcript.json"
+        case .roughCut: return "调用 LLM 生成粗剪 EDL 并过校验"
+        case .export: return "导出成片，可选 --measure 输出耗时 JSON"
+        case .makeSample: return "生成合成样本工程包（已知正确答案）"
+        }
+    }
+
+    /// 落地该子命令的任务卡。
+    var ownerTask: String {
+        switch self {
+        case .inspect, .validate, .measureSync, .measureCuts, .makeSample: return "T-04"
+        case .transcribe, .roughCut: return "W3（T-19 / T-20）"
+        case .export: return "W2（T-14）"
+        }
+    }
+
+    /// 是否已实现。
+    var isImplemented: Bool {
+        switch self {
+        case .inspect, .validate, .measureSync, .measureCuts, .makeSample: return true
+        case .transcribe, .roughCut, .export: return false
+        }
+    }
+
+    /// 该子命令接受的值选项。
+    var valueOptions: Set<String> {
+        switch self {
+        case .makeSample: return ["out"]
+        case .inspect, .validate, .measureSync, .measureCuts, .transcribe, .roughCut, .export:
+            return ["project"]
+        }
+    }
+
+    /// 该子命令接受的开关。
+    var flagOptions: Set<String> {
+        switch self {
+        case .export: return ["measure"]
+        default: return []
+        }
+    }
+
+    /// 参数说明，用于 `--help`。
+    var usage: String {
+        switch self {
+        case .makeSample:
+            return """
+            用法：focuscut-cli make-sample --out <目录>
+
+            选项：
+              --out <目录>    必填。生成合成工程包的目标目录（已存在会被覆盖）
+
+            生成的工程包含 4 条轨道、已知位置的静音段和 known-good 的 timeline.json，
+            并写出 expected.json 记录已知答案，供 measure-sync / measure-cuts 对照。
+            """
+        case .inspect:
+            return """
+            用法：focuscut-cli inspect --project <工程包目录>
+
+            选项：
+              --project <目录>  必填。.focuscut 工程包根目录
+
+            输出工程包结构、状态、画布、样式和各轨道的文件名与偏移。
+            """
+        case .validate:
+            return """
+            用法：focuscut-cli validate --project <工程包目录>
+
+            选项：
+              --project <目录>  必填。.focuscut 工程包根目录
+
+            校验 data/timeline.json，输出结构化 JSON（错误码 + 路径 + 说明）。
+            通过时退出码为 0；有任何错误时退出码为 1，且不修改磁盘上的任何文件。
+            """
+        case .measureSync:
+            return """
+            用法：focuscut-cli measure-sync --project <工程包目录>
+
+            选项：
+              --project <目录>  必填。.focuscut 工程包根目录
+
+            从各轨音频实测起始偏移，与 project.json 的声明值对比，输出 JSON。
+            误差超过 \(AudioMeasurement.syncToleranceUs) 微秒时退出码为 1。
+            """
+        case .measureCuts:
+            return """
+            用法：focuscut-cli measure-cuts --project <工程包目录>
+
+            选项：
+              --project <目录>  必填。.focuscut 工程包根目录
+
+            测量 timeline.json 里每个切点两侧 \(AudioMeasurement.cutWindowUs) 微秒窗口内的
+            峰值跳变，输出 JSON。任一切点超过 \(AudioMeasurement.cutJumpLimitDb) dB 时退出码为 1。
+            """
+        case .transcribe:
+            return """
+            用法：focuscut-cli transcribe --project <工程包目录>
+
+            选项：
+              --project <目录>  必填。.focuscut 工程包根目录
+
+            尚未实现（由 W3 的 T-19 落地）。
+            """
+        case .roughCut:
+            return """
+            用法：focuscut-cli rough-cut --project <工程包目录>
+
+            选项：
+              --project <目录>  必填。.focuscut 工程包根目录
+
+            尚未实现（由 W3 的 T-20 落地）。
+            """
+        case .export:
+            return """
+            用法：focuscut-cli export --project <工程包目录> [--measure]
+
+            选项：
+              --project <目录>  必填。.focuscut 工程包根目录
+              --measure         可选。输出导出耗时 JSON
+
+            尚未实现（由 W2 的 T-14 落地）。
+            """
+        }
+    }
+}
+
+/// 输出工具。
+enum Output {
+
+    /// 把对象编码成缩进 JSON 打印到标准输出。
+    static func printJSON<T: Encodable>(_ value: T) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(value)
+        print(String(decoding: data, as: UTF8.self))
+    }
+
+    /// 打印错误到标准错误。
+    static func printError(_ message: String) {
+        FileHandle.standardError.write(Data(("错误：" + message + "\n").utf8))
+    }
+}

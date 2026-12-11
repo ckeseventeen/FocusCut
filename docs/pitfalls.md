@@ -16,3 +16,6 @@
 | 2026-12-11 | 开启 `kCMIOHardwarePropertyAllowScreenCaptureDevices` 后仍枚举不到 iOS 设备 | 设备未"信任此电脑"，或设置时机晚于设备枚举 | 启动时先设置属性再枚举设备；确认设备上已点"信任" | 待 T-05 实测确认 |
 | 2026-12-11 | 写校验器时 `guard ... else { errors.append(...) }` 编译报 `'guard' body must not fall through` | `guard` 的 else 分支必须退出当前作用域，只 append 不 return 不算退出 | 收集错误而非提前返回的场景，else 分支显式写 `return`；或改用 `if let ... else` | T-02 实测 |
 | 2026-12-11 | 用 `as? Int` 判断 JSON 整数，结果 `true` / `1.0` 都被放行 | `NSNumber` 不区分 `1`、`1.0` 和 `true`，`as? Int` 对布尔和整值浮点都成功 | 判整数用 `CFNumberIsFloatType(number) == false`；先排除 `CFGetTypeID(number) == CFBooleanGetTypeID()` | T-02 实测 |
+| 2026-12-11 | 原子写入第二次覆盖同一个文件时报 `couldn't be moved ... because an item with the same name already exists` | `FileManager.moveItem` 在目标已存在时失败，而原子替换需要「无条件覆盖」语义 | 用 POSIX `rename(2)`：同一文件系统内原子且覆盖目标；不要用 `moveItem` | T-04 实测 |
+| 2026-12-11 | `verify.sh` 报 `tampered_code：unbound variable`，变量明明刚赋值 | bash 里 `$var（中文）` 会把全角括号当成变量名的一部分 | 变量后紧跟非 ASCII 字符时写 `${var}` | T-04 实测 |
+| 2026-12-11 | Swift 6 严格并发下，测试里的 `static let` 共享样本编译报 `not concurrency-safe` | 静态属性要求类型 Sendable，`ProjectPackage` 当时不是 | 只持有 `URL` 的值类型补上 `Sendable` | T-04 实测 |

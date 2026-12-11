@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一键验证：编译 → 单元测试 → 快照对比 → 自动测量。任意一步失败就退出。
+# 一键验证：编译 → 单元测试 → 命令行入口 → 合成样本 → 自动测量。任意一步失败就退出。
 # 每张任务卡完成时都要运行，并把输出贴进交接记录。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,26 +14,131 @@ if ! swift build >/dev/null 2>&1; then
   fi
 fi
 
-echo "==> 1/4 编译"
+CLI=(swift run "${SWIFT_PM_FLAGS[@]}" focuscut-cli)
+
+echo "==> 1/5 编译"
 swift build "${SWIFT_PM_FLAGS[@]}"
 
-echo "==> 2/4 单元测试（纯逻辑模块，应在 10 秒内完成）"
+echo "==> 2/5 单元测试（纯逻辑模块，应在 10 秒内完成）"
 swift test "${SWIFT_PM_FLAGS[@]}"
 
-echo "==> 2b 命令行入口自检：--help 必须列出 spec.md §7.4 的 8 个子命令"
-HELP_OUTPUT="$(swift run "${SWIFT_PM_FLAGS[@]}" focuscut-cli --help)"
+# ── V2 命令行入口 ──────────────────────────────────────────────
+echo "==> 3/5 命令行入口（V2）"
+
+HELP_OUTPUT="$("${CLI[@]}" --help)"
 for cmd in inspect validate measure-sync measure-cuts transcribe rough-cut export make-sample; do
   if ! grep -q -- "$cmd" <<<"$HELP_OUTPUT"; then
     echo "FAIL: --help 缺少子命令 $cmd" >&2
     exit 1
   fi
 done
-echo "ok: 8 个子命令齐全"
+echo "ok: --help 列出 8 个子命令"
 
-echo "==> 3/4 快照对比"
-echo "skip: 尚未建立（W2 的 T-14 之后补上）"
+# 每个子命令的 --help 必须说明用途和参数，且退出码为 0。
+for cmd in inspect validate measure-sync measure-cuts transcribe rough-cut export make-sample; do
+  if ! "${CLI[@]}" "$cmd" --help >/dev/null 2>&1; then
+    echo "FAIL: $cmd --help 退出码非 0" >&2
+    exit 1
+  fi
+done
+echo "ok: 8 个子命令的 --help 都可用"
 
-echo "==> 4/4 自动测量"
-echo "skip: 尚未建立（T-04 之后补上）"
+# 未实现的子命令必须返回非零退出码，不假装成功。
+for cmd in transcribe rough-cut export; do
+  set +e
+  "${CLI[@]}" "$cmd" --project /tmp >/dev/null 2>&1
+  code=$?
+  set -e
+  if [ "$code" -eq 0 ]; then
+    echo "FAIL: 未实现的子命令 $cmd 返回了 0" >&2
+    exit 1
+  fi
+done
+echo "ok: 未实现的子命令返回非零退出码"
+
+# 参数错误必须返回 2。
+set +e
+"${CLI[@]}" bogus >/dev/null 2>&1; unknown_cmd_code=$?
+"${CLI[@]}" validate >/dev/null 2>&1; missing_option_code=$?
+set -e
+if [ "$unknown_cmd_code" -ne 2 ] || [ "$missing_option_code" -ne 2 ]; then
+  echo "FAIL: 参数错误应返回 2，实际是 $unknown_cmd_code / $missing_option_code" >&2
+  exit 1
+fi
+echo "ok: 参数错误返回退出码 2"
+
+# ── V3 合成样本 ────────────────────────────────────────────────
+echo "==> 4/5 合成样本（V3）"
+
+SAMPLE_DIR="$(mktemp -d)/fc-sample"
+trap 'rm -rf "$(dirname "$SAMPLE_DIR")"' EXIT
+
+"${CLI[@]}" make-sample --out "$SAMPLE_DIR"
+
+INSPECT_OUTPUT="$("${CLI[@]}" inspect --project "$SAMPLE_DIR")"
+for expected in "t_mac" "t_ios" "t_cam" "t_mic" "state：ready" "mac_screen.wav" "mic.wav"; do
+  if ! grep -q -- "$expected" <<<"$INSPECT_OUTPUT"; then
+    echo "FAIL: inspect 输出缺少 '$expected'" >&2
+    exit 1
+  fi
+done
+echo "ok: inspect 读出 4 条轨道、state=ready、文件名齐全"
+
+# ── V6 自动测量 ────────────────────────────────────────────────
+echo "==> 5/5 自动测量（V6）"
+
+"${CLI[@]}" validate --project "$SAMPLE_DIR"
+echo "ok: validate 通过（退出码 0）"
+
+"${CLI[@]}" measure-sync --project "$SAMPLE_DIR" >/dev/null
+echo "ok: measure-sync 通过（各轨偏移误差 ≤ 1ms）"
+
+"${CLI[@]}" measure-cuts --project "$SAMPLE_DIR" >/dev/null
+echo "ok: measure-cuts 通过（切点峰值跳变 ≤ 3 dB）"
+
+# 验证工具本身也要验证：故意改坏 expected.json，measure-sync 必须报错并返回非零退出码。
+python3 - "$SAMPLE_DIR/expected.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path))
+data["startOffsetsUs"]["t_ios"] = 999999
+json.dump(data, open(path, "w"), indent=2)
+PY
+
+set +e
+"${CLI[@]}" measure-sync --project "$SAMPLE_DIR" >/dev/null 2>&1
+tampered_code=$?
+set -e
+if [ "$tampered_code" -eq 0 ]; then
+  echo "FAIL: expected.json 被改坏后 measure-sync 仍然返回 0——验证工具自己没被验证" >&2
+  exit 1
+fi
+echo "ok: 改坏 expected.json 后 measure-sync 返回 ${tampered_code}（工具自验证成立）"
+
+# 故意改坏 timeline.json，validate 必须拒绝且不修改磁盘文件。
+python3 - "$SAMPLE_DIR/data/timeline.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path))
+data["segments"][1]["sourceEndUs"] = 99999999   # 越界
+json.dump(data, open(path, "w"), indent=2)
+PY
+BEFORE_HASH="$(shasum -a 256 "$SAMPLE_DIR/data/timeline.json" | cut -d' ' -f1)"
+
+set +e
+"${CLI[@]}" validate --project "$SAMPLE_DIR" >/dev/null 2>&1
+invalid_code=$?
+set -e
+AFTER_HASH="$(shasum -a 256 "$SAMPLE_DIR/data/timeline.json" | cut -d' ' -f1)"
+
+if [ "$invalid_code" -eq 0 ]; then
+  echo "FAIL: 越界的 timeline.json 竟然通过了校验" >&2
+  exit 1
+fi
+if [ "$BEFORE_HASH" != "$AFTER_HASH" ]; then
+  echo "FAIL: validate 修改了磁盘上的 timeline.json" >&2
+  exit 1
+fi
+echo "ok: 非法 EDL 被拒绝（退出码 ${invalid_code}），且磁盘文件字节未变"
 
 echo "ALL CHECKS PASSED"
