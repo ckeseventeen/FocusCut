@@ -3,16 +3,50 @@
 *.xcworkspace/
 Supporting/Info.plist
 
-# Xcode 用户态
+# Xcode / SwiftPM 构建与用户态
 *.xcuserstate
 xcuserdata/
 DerivedData/
 .build/
 .swiftpm/
+build/
+*.dSYM/
+*.app/
+*.ipa
+*.dmg
+*.pkg
 
-# 真实样本与派生数据不入库
+# 真实样本、派生数据与本地媒体缓存不入库
 samples/real/
 derived/
+*.mov
+*.mp4
+*.m4a
+*.wav
+
+# 密钥、证书与本地环境变量（严禁入库）
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.cer
+*.mobileprovision
+
+# 本地数据库、日志与虚拟环境
+*.db
+*.sqlite
+*.sqlite3
+*.log
+.venv/
+__pycache__/
 
 # 系统与编辑器
 .DS_Store
+._*
+.Spotlight-V100
+.Trashes
+.vscode/
+.idea/
+*.swp
+*~
