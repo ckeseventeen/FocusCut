@@ -91,12 +91,18 @@ struct TimeTests {
         #expect(clock.frameCount(durationUs: -1) == 0)
     }
 
-    @Test("吸附到帧边界")
+    @Test("吸附到帧边界与往返幂等")
     func snapToFrame() {
         let clock = FrameClock(fps: 60)
         #expect(clock.snapToFrame(1_000_000) == 1_000_000)
         #expect(clock.snapToFrame(1_010_000) == 1_000_000)
-        #expect(clock.snapToFrame(1_016_667) == 1_016_666)
+        #expect(clock.snapToFrame(1_016_667) == 1_016_667)
+        #expect(clock.snapToFrame(1_016_666) == 1_000_000)
+        for frame in 0..<120 {
+            let us = clock.us(forFrame: frame)
+            #expect(clock.frameIndex(forUs: us) == frame)
+            #expect(clock.snapToFrame(us) == us)
+        }
     }
 
     @Test("画布帧率构造帧钟")

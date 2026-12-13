@@ -186,4 +186,35 @@ struct EDLValidatorContractTests {
             #expect(before == after)
         }
     }
+
+    @Test("直接校验 Timeline 对象时，未知 schemaVersion、负 audioFadeUs、NaN 全部被拒绝")
+    func directTimelineValidationGuards() {
+        let timeline = Timeline(
+            schemaVersion: AppConstants.schemaVersion + 1,
+            segments: [
+                Segment(
+                    id: "s1",
+                    sourceStartUs: 0,
+                    sourceEndUs: 5_000,
+                    status: .keep,
+                    audioFadeUs: -100
+                )
+            ],
+            zooms: [
+                Zoom(
+                    id: "z1",
+                    sourceStartUs: 1_000,
+                    sourceEndUs: 2_000,
+                    targetPoint: TargetPoint(x: .nan, y: 0.5),
+                    scale: .nan
+                )
+            ]
+        )
+
+        let result = EDLValidator.validate(timeline: timeline, sourceDurationUs: 10_000)
+        #expect(result.codes.contains(.unsupportedSchemaVersion))
+        #expect(result.codes.contains(.timeOutOfRange))
+        #expect(result.codes.contains(.targetPointOutOfRange))
+        #expect(result.codes.contains(.scaleOutOfRange))
+    }
 }

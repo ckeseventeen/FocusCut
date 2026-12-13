@@ -1,107 +1,78 @@
 import SwiftUI
 
-/// 菜单栏录制器（ui.md §1）。
-///
-/// 骨架阶段：状态流转和预检逻辑是真的，采集本身不接——W2 的 T-10 ~ T-12 落地。
+/// 菜单栏录制器弹窗与独立录制窗口：使用紧凑自适应的原生分组卡片、复选框和标准按钮。
 struct MenuBarRecorderView: View {
 
     @Environment(\.designTokens) private var tokens
-    @State private var model: RecorderModel
+    let model: RecorderModel
 
     init(model: RecorderModel) {
-        _model = State(initialValue: model)
+        self.model = model
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.m) {
-            header
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("FocusCut", systemImage: "record.circle")
+                    .font(.headline)
+                Spacer()
+                Label(phaseText, systemImage: phaseSymbol)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(phaseTint)
+            }
 
-            if model.phase.isRecordingOrPaused {
+            if model.phase.isActiveSession {
                 RecordingIndicatorView(model: model)
             } else {
-                sourceList
-                preflight
-                footer
+                idleContent
             }
         }
         .padding(tokens.spacing.panelPadding)
         .frame(width: tokens.metrics.menuBarWidth, alignment: .leading)
-        .background(tokens.palette.windowBackground)
     }
 
-    // MARK: - 头部
-
-    private var header: some View {
-        HStack(spacing: tokens.spacing.xs) {
-            Text("FocusCut")
-                .font(.system(size: tokens.type.title, weight: .semibold))
-                .foregroundStyle(tokens.palette.textPrimary)
-            Spacer(minLength: 0)
-            StatusBadge(text: phaseText, color: phaseColor)
-        }
-    }
-
-    private var phaseText: String {
-        switch model.phase {
-        case .idle: return "待命"
-        case .preflight: return "预检中"
-        case .blocked: return "无法开始"
-        case .recording: return "录制中"
-        case .paused: return "已暂停"
-        case .finalizing: return "收尾中"
-        }
-    }
-
-    private var phaseColor: Color {
-        switch model.phase {
-        case .recording: return tokens.palette.recording
-        case .paused: return tokens.palette.warning
-        case .blocked: return tokens.palette.danger
-        case .finalizing, .preflight: return tokens.palette.accent
-        case .idle: return tokens.palette.success
-        }
-    }
-
-    // MARK: - 源清单
-
-    private var sourceList: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.xs) {
-            SectionLabel(text: "采集源")
-            ForEach(model.sources) { source in
-                SourceRow(source: source) {
-                    model.toggle(source.id)
+    private var idleContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("采集源")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(model.selectedSources.count) 路已选")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-                if source.isSelected,
-                   model.permissions.status(of: source.kind.requiredPermission) != .granted {
-                    PermissionNoticeView(kind: source.kind.requiredPermission)
+
+                Card(padding: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(model.sources.enumerated()), id: \.element.id) { index, source in
+                            sourceControl(source)
+                            if index < model.sources.count - 1 {
+                                Divider()
+                            }
+                        }
+                    }
                 }
             }
-        }
-    }
 
-    // MARK: - 磁盘预检
+            Card(padding: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("磁盘预检", systemImage: "internaldrive")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        Text(diskSummaryText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(isDiskInsufficient ? Color.red : Color.secondary)
+                    }
+                    ProgressBar(
+                        fraction: diskUseFraction,
+                        tint: isDiskInsufficient ? .red : nil
+                    )
+                }
+            }
 
-    private var preflight: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.xxs) {
-            SectionLabel(text: "磁盘预检")
-            Text(preflightText)
-                .font(.system(size: tokens.type.caption))
-                .foregroundStyle(tokens.palette.textSecondary)
-                .lineSpacing(tokens.type.bodyLineSpacing)
-        }
-    }
-
-    private var preflightText: String {
-        guard model.estimatedBytesPerMinute > 0 else {
-            return "勾选采集源后显示预计占用"
-        }
-        return "录 30 分钟约需 \(Timecode.bytes(model.requiredDiskBytes))，可用 \(Timecode.bytes(model.availableDiskBytes))"
-    }
-
-    // MARK: - 底部操作
-
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.xs) {
             if case .blocked(let reason) = model.phase {
                 InlineNotice(
                     kind: .danger,
@@ -111,81 +82,144 @@ struct MenuBarRecorderView: View {
                 )
             }
 
-            PrimaryButton(
-                title: "开始录制",
-                systemImage: "record.circle",
-                isEnabled: model.canStart
-            ) {
-                model.start()
+            VStack(alignment: .leading, spacing: 6) {
+                PrimaryButton(
+                    title: model.phase == .preflight ? "正在启动…" : "开始录制",
+                    systemImage: "record.circle.fill",
+                    isEnabled: model.canStart,
+                    tint: .red
+                ) {
+                    model.start()
+                }
+
+                if let hint = model.emptyHint {
+                    Label(hint, systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if model.selectedWindowID != nil || !model.excludedWindowIDs.isEmpty {
+                    Text(model.scopeSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
             }
 
-            if let hint = model.emptyHint {
-                Text(hint)
-                    .font(.system(size: tokens.type.caption))
-                    .foregroundStyle(tokens.palette.textWeak)
-            }
+            Text("停止 ⌘⇧2 · 缩放打点 ⌥⌘Z")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
 
-            Text("⌘⇧2 停止录制")
-                .font(.system(size: tokens.type.caption))
-                .foregroundStyle(tokens.palette.textWeak)
+    @ViewBuilder
+    private func sourceControl(_ source: RecorderModel.Source) -> some View {
+        Toggle(isOn: Binding(
+            get: { source.isSelected },
+            set: { selected in
+                if selected != source.isSelected {
+                    model.toggle(source.id)
+                }
+            }
+        )) {
+            HStack(spacing: 8) {
+                Image(systemName: source.kind.systemImage)
+                    .foregroundStyle(source.isSelected ? Color.accentColor : Color.secondary)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(source.kind.title)
+                        .font(.callout.weight(.medium))
+                    Text(source.unavailableReason ?? source.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .toggleStyle(.checkbox)
+        .disabled(!source.isSelectable)
+
+        let permission = source.kind.requiredPermission
+        if source.isSelected, model.permissions.status(of: permission) != .granted {
+            PermissionNoticeView(
+                kind: permission,
+                status: model.permissions.status(of: permission),
+                onRequest: { model.requestPermission(permission) },
+                onRefresh: { model.refreshPermissions() }
+            )
+        }
+
+        if source.isSelected,
+           source.kind == .macScreen,
+           model.permissions.status(of: .accessibility) != .granted {
+            PermissionNoticeView(
+                kind: .accessibility,
+                status: model.permissions.status(of: .accessibility),
+                onRequest: { model.requestPermission(.accessibility) },
+                onRefresh: { model.refreshPermissions() }
+            )
+        }
+    }
+
+    private var isDiskInsufficient: Bool {
+        model.estimatedBytesPerMinute > 0 && model.availableDiskBytes < model.requiredDiskBytes
+    }
+
+    private var diskSummaryText: String {
+        guard model.estimatedBytesPerMinute > 0 else { return "未选采集源" }
+        return "需 \(Timecode.bytes(model.requiredDiskBytes)) / 可用 \(Timecode.bytes(model.availableDiskBytes))"
+    }
+
+    private var diskUseFraction: Double {
+        guard model.estimatedBytesPerMinute > 0 else { return 0 }
+        guard model.availableDiskBytes > 0 else { return 1 }
+        return min(1, Double(model.requiredDiskBytes) / Double(model.availableDiskBytes))
+    }
+
+    private var phaseText: String {
+        switch model.phase {
+        case .idle: "待命"
+        case .preflight: "预检中"
+        case .blocked: "无法开始"
+        case .recording: "录制中"
+        case .paused: "已暂停"
+        case .finalizing: "收尾中"
+        }
+    }
+
+    private var phaseSymbol: String {
+        switch model.phase {
+        case .idle: "checkmark.circle"
+        case .preflight: "ellipsis.circle"
+        case .blocked: "exclamationmark.circle"
+        case .recording: "record.circle.fill"
+        case .paused: "pause.circle.fill"
+        case .finalizing: "arrow.clockwise.circle"
+        }
+    }
+
+    private var phaseTint: Color {
+        switch model.phase {
+        case .idle: .secondary
+        case .preflight: .accentColor
+        case .blocked: .red
+        case .recording: .red
+        case .paused: .orange
+        case .finalizing: .accentColor
         }
     }
 
     private func blockedMessage(_ reason: RecorderModel.BlockReason) -> String {
         switch reason {
         case .noSourceSelected:
-            return "至少选择一个画面源才能开始录制"
+            "至少选择一个画面源才能开始录制"
         case .permissionDenied(let kind):
-            return "\(kind.deniedHint)。\(kind.alternative)"
+            "\(kind.deniedHint)。\(kind.alternative)"
         case .diskInsufficient(let required, let available):
-            return "磁盘空间不足：需要 \(Timecode.bytes(required))，可用 \(Timecode.bytes(available))"
+            "磁盘空间不足：需要 \(Timecode.bytes(required))，可用 \(Timecode.bytes(available))"
+        case .message(let text):
+            text
         }
-    }
-}
-
-/// 一行采集源。
-private struct SourceRow: View {
-
-    @Environment(\.designTokens) private var tokens
-    @State private var isHovering = false
-
-    let source: RecorderModel.Source
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: tokens.spacing.xs) {
-                Image(systemName: source.isSelected ? "checkmark.square.fill" : "square")
-                    .foregroundStyle(source.isSelected ? tokens.palette.accent : tokens.palette.textWeak)
-                Image(systemName: source.kind.systemImage)
-                    .foregroundStyle(tokens.palette.textSecondary)
-                    .frame(width: tokens.type.title)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(source.kind.title)
-                        .font(.system(size: tokens.type.body))
-                        .foregroundStyle(tokens.palette.textPrimary)
-                    Text(source.subtitle)
-                        .font(.system(size: tokens.type.caption))
-                        .foregroundStyle(tokens.palette.textSecondary)
-                }
-                Spacer(minLength: 0)
-                if let reason = source.unavailableReason {
-                    Text(reason)
-                        .font(.system(size: tokens.type.caption))
-                        .foregroundStyle(tokens.palette.textWeak)
-                }
-            }
-            .padding(.vertical, tokens.spacing.xxs)
-            .padding(.horizontal, tokens.spacing.xs)
-            .background(
-                RoundedRectangle(cornerRadius: tokens.radii.control, style: .continuous)
-                    .fill(tokens.palette.textWeak.opacity(isHovering && source.isSelectable ? 0.12 : 0))
-            )
-            .opacity(source.isSelectable ? 1 : 0.55)
-        }
-        .buttonStyle(.plain)
-        .disabled(!source.isSelectable)
-        .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.18), value: isHovering)
     }
 }

@@ -1,130 +1,225 @@
 import SwiftUI
 
-/// 导出面板（ui.md §1）。
-///
-/// 选规格 → 显示预计大小 → 开始导出 → 进度与剩余时间 → 失败可重试。
-/// 骨架阶段状态流转是真的，导出本身不接——W2 的 T-14 落地。
+/// 导出设置、进度和结果：标准 macOS Sheet 结构（页眉 + 分组表单 + 底部右对齐操作栏）。
 struct ExportPanelView: View {
 
-    @Environment(\.designTokens) private var tokens
-    @State private var model: ExportModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.isOffscreenShot) private var isOffscreenShot
+    let model: ExportModel
 
     init(model: ExportModel) {
-        _model = State(initialValue: model)
+        self.model = model
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.m) {
-            Text("导出")
-                .font(.system(size: tokens.type.title, weight: .semibold))
-                .foregroundStyle(tokens.palette.textPrimary)
-
-            specPicker
-
-            Text("预计大小 \(Timecode.bytes(model.estimatedBytes))")
-                .font(.system(size: tokens.type.caption))
-                .foregroundStyle(tokens.palette.textSecondary)
-
-            phaseContent
-
-            Spacer(minLength: 0)
-
-            actions
+        if isOffscreenShot {
+            screenshotContent
+        } else {
+            nativeContent
         }
-        .padding(tokens.spacing.panelPadding)
-        .frame(width: tokens.metrics.exportWidth, alignment: .leading)
-        .background(tokens.palette.windowBackground)
     }
 
-    // MARK: - 规格
+    private var nativeContent: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label("导出成片", systemImage: "square.and.arrow.up")
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                Text("预计 \(Timecode.bytes(model.estimatedBytes))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding()
 
-    private var specPicker: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.xs) {
-            SectionLabel(text: "规格")
-            HStack(spacing: tokens.spacing.xs) {
-                ForEach(ExportModel.Spec.allCases) { spec in
-                    Button {
-                        self.model.spec = spec
-                    } label: {
-                        VStack(alignment: .leading, spacing: tokens.spacing.xxs) {
-                            Text(spec.title)
-                                .font(.system(size: tokens.type.body, weight: .semibold))
-                            Text(spec.detail)
-                                .font(.system(size: tokens.type.caption))
-                                .foregroundStyle(tokens.palette.textSecondary)
+            Form {
+                Section("输出规格") {
+                    Picker("格式", selection: Binding(
+                        get: { model.spec },
+                        set: { model.spec = $0 }
+                    )) {
+                        ForEach(ExportModel.Spec.allCases) { spec in
+                            Text(spec.title).tag(spec)
                         }
-                        .foregroundStyle(tokens.palette.textPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(tokens.spacing.s)
-                        .background(tokens.palette.cardBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: tokens.radii.card, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: tokens.radii.card, style: .continuous)
-                                .stroke(
-                                    self.model.spec == spec ? tokens.palette.accent : tokens.palette.border,
-                                    lineWidth: self.model.spec == spec ? 2 : 1
-                                )
-                        )
                     }
-                    .buttonStyle(.plain)
+                    .pickerStyle(.menu)
+                    .disabled(model.isRunning)
+
+                    Text(model.spec.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    LabeledContent("预计文件大小", value: Timecode.bytes(model.estimatedBytes))
+                }
+
+                phaseSection
+            }
+            .formStyle(.grouped)
+
+            Divider()
+
+            HStack(spacing: 10) {
+                if case .finished = model.phase, model.outputFileURL != nil {
+                    Button("在访达中显示", systemImage: "folder") {
+                        model.revealOutput()
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                Spacer(minLength: 0)
+
+                if model.isRunning {
+                    Button("取消导出", role: .destructive) {
+                        model.cancel()
+                    }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
+                } else {
+                    Button("关闭") {
+                        dismiss()
+                    }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
+
+                    primaryActionButton
                 }
             }
+            .padding()
+        }
+        .frame(minWidth: 460, idealWidth: 460, maxWidth: 460, minHeight: 340)
+    }
+
+    @ViewBuilder
+    private var primaryActionButton: some View {
+        switch model.phase {
+        case .idle:
+            Button("开始导出", systemImage: "play.fill") {
+                model.start()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+        case .failed:
+            Button("重试导出", systemImage: "arrow.clockwise") {
+                model.retry()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+        case .finished:
+            Button("再导出一次", systemImage: "arrow.clockwise") {
+                model.start()
+            }
+            .buttonStyle(.borderedProminent)
+        case .running:
+            EmptyView()
         }
     }
 
-    // MARK: - 阶段
+    private var screenshotContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("导出成片", systemImage: "square.and.arrow.up")
+                    .font(.title2.weight(.semibold))
+                Spacer()
+                Text("预计 \(Timecode.bytes(model.estimatedBytes))")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Divider()
+            Text("输出规格").font(.headline)
+            ForEach(ExportModel.Spec.allCases) { spec in
+                HStack {
+                    Image(systemName: model.spec == spec ? "largecircle.fill.circle" : "circle")
+                        .foregroundStyle(model.spec == spec ? Color.accentColor : Color.secondary)
+                    Text(spec.title)
+                    Spacer()
+                    Text(spec.detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Divider()
+            screenshotPhase
+            Spacer(minLength: 0)
+            HStack {
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .buttonStyle(.bordered)
+                screenshotAction
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
 
     @ViewBuilder
-    private var phaseContent: some View {
+    private var screenshotPhase: some View {
         switch model.phase {
         case .idle:
-            Text("导出不会修改原始素材，只在工程包里生成新文件。")
-                .font(.system(size: tokens.type.caption))
-                .foregroundStyle(tokens.palette.textSecondary)
-                .lineSpacing(tokens.type.bodyLineSpacing)
-
+            Label("原始分轨素材保持只读；成片保存在工程包的 derived 目录。", systemImage: "lock.shield")
+                .foregroundStyle(.secondary)
         case .running(let doneUs, let totalUs, let remainingUs):
-            VStack(alignment: .leading, spacing: tokens.spacing.xs) {
+            VStack(alignment: .leading, spacing: 6) {
                 ProgressBar(fraction: model.progress)
                 Text("已完成 \(Timecode.duration(us: doneUs)) / \(Timecode.duration(us: totalUs)) · 剩余约 \(Timecode.duration(us: remainingUs))")
-                    .font(.system(size: tokens.type.caption, design: .monospaced))
-                    .foregroundStyle(tokens.palette.textSecondary)
+                    .font(.caption.monospaced())
             }
-
         case .failed(let reason):
-            InlineNotice(kind: .danger, message: reason)
-
+            Label(reason, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.red)
         case .finished:
-            HStack(spacing: tokens.spacing.xs) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(tokens.palette.success)
-                Text("导出完成")
-                    .font(.system(size: tokens.type.body))
-                    .foregroundStyle(tokens.palette.textPrimary)
-            }
+            Label("成片已生成", systemImage: "checkmark.circle")
+                .foregroundStyle(.green)
         }
     }
 
-    // MARK: - 操作
-
     @ViewBuilder
-    private var actions: some View {
+    private var screenshotAction: some View {
         switch model.phase {
         case .idle:
-            PrimaryButton(title: "开始导出", systemImage: "play.fill") {
-                self.model.start()
-            }
+            Button("开始导出", systemImage: "play.fill") { model.start() }
+                .buttonStyle(.borderedProminent)
         case .running:
-            SecondaryButton(title: "取消", systemImage: "xmark") {
-                self.model.cancel()
-            }
+            Button("取消导出", systemImage: "xmark", role: .destructive) { model.cancel() }
+                .buttonStyle(.bordered)
         case .failed:
-            PrimaryButton(title: "重试", systemImage: "arrow.clockwise") {
-                self.model.retry()
+            Button("重试导出", systemImage: "arrow.clockwise") { model.retry() }
+                .buttonStyle(.borderedProminent)
+        case .finished:
+            Button("再导出一次", systemImage: "arrow.clockwise") { model.start() }
+                .buttonStyle(.borderedProminent)
+        }
+    }
+
+    @ViewBuilder
+    private var phaseSection: some View {
+        switch model.phase {
+        case .idle:
+            Section("导出说明") {
+                Label(
+                    "原始分轨素材保持只读；成片保存在工程包的 derived 目录。",
+                    systemImage: "lock.shield"
+                )
+                .foregroundStyle(.secondary)
+            }
+        case .running(let doneUs, let totalUs, let remainingUs):
+            Section("正在导出") {
+                ProgressView(value: model.progress) {
+                    Text("导出进度")
+                } currentValueLabel: {
+                    Text("\(Int((model.progress * 100).rounded()))%")
+                        .monospacedDigit()
+                }
+                LabeledContent("已完成", value: Timecode.duration(us: doneUs))
+                LabeledContent("总时长", value: Timecode.duration(us: totalUs))
+                LabeledContent("预计剩余", value: Timecode.duration(us: remainingUs))
+            }
+        case .failed(let reason):
+            Section("导出失败") {
+                Label(reason, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
             }
         case .finished:
-            SecondaryButton(title: "再导出一次", systemImage: "arrow.clockwise") {
-                self.model.start()
+            Section("导出完成") {
+                Label("成片已生成", systemImage: "checkmark.circle")
+                    .foregroundStyle(.green)
             }
         }
     }

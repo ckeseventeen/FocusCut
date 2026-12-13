@@ -192,6 +192,69 @@ public enum AudioMeasurement {
         return CutReport(cuts: cuts, limitDb: limitDb, windowUs: windowUs)
     }
 
+    /// 找出时间线里真正的剪切边界：相邻两段状态不同（keep↔cut）的交界点。
+    public static func cutPoints(in timeline: Timeline) -> [Int64] {
+        var points: [Int64] = []
+        let segments = timeline.segments
+        for index in 1..<max(segments.count, 1) where segments.count > 1 {
+            if segments[index].status != segments[index - 1].status {
+                points.append(segments[index].sourceStartUs)
+            }
+        }
+        return points
+    }
+
+    /// 测量剪辑拼接处的峰值跳变。
+    ///
+    /// 真正产生爆音的是去掉 `cut` 段之后，前一段 `keep` 尾部与后一段 `keep` 头部拼在一起的边界：
+    /// 左侧窗口取前一段 `keep` 的最后 `windowUs`，右侧窗口取后一段 `keep` 的最初 `windowUs`。
+    public static func measureSplices(
+        timeline: Timeline,
+        wave: PCMWaveFile,
+        limitDb: Double = cutJumpLimitDb,
+        windowUs: Int64 = cutWindowUs
+    ) -> CutReport {
+        let radius = max(1, Int(windowUs * Int64(wave.sampleRate) / 1_000_000))
+        var cuts: [CutMeasurement] = []
+        var previousKeepRange: TimeRange?
+        var sawCutSinceLastKeep = false
+
+        for segment in timeline.segments {
+            switch segment.status {
+            case .cut:
+                sawCutSinceLastKeep = true
+            case .keep:
+                if sawCutSinceLastKeep, let prevKeep = previousKeepRange {
+                    let exitUs = prevKeep.endUs
+                    let exitFrame = wave.frameIndex(forUs: exitUs)
+                    let prevStartFrame = wave.frameIndex(forUs: prevKeep.startUs)
+                    let enterFrame = wave.frameIndex(forUs: segment.sourceStartUs)
+                    let currEndFrame = wave.frameIndex(forUs: segment.sourceEndUs)
+
+                    let beforeStart = max(prevStartFrame, exitFrame - radius)
+                    let afterEnd = min(currEndFrame, enterFrame + radius)
+                    let beforePeak = wave.peak(inFrames: beforeStart..<exitFrame)
+                    let afterPeak = wave.peak(inFrames: enterFrame..<afterEnd)
+
+                    let beforeDb = decibels(peak: beforePeak, fullScale: wave.fullScale)
+                    let afterDb = decibels(peak: afterPeak, fullScale: wave.fullScale)
+
+                    cuts.append(CutMeasurement(
+                        cutUs: exitUs,
+                        peakBeforeDbfs: beforeDb,
+                        peakAfterDbfs: afterDb,
+                        jumpDb: abs(afterDb - beforeDb),
+                        limitDb: limitDb
+                    ))
+                }
+                previousKeepRange = segment.range
+                sawCutSinceLastKeep = false
+            }
+        }
+
+        return CutReport(cuts: cuts, limitDb: limitDb, windowUs: windowUs)
+    }
+
     /// 峰值 → dBFS。
     ///
     /// 峰值为 0 时返回 -120（数字静音的下限），而不是负无穷——JSON 不支持无穷大。

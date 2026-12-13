@@ -18,8 +18,35 @@ public enum AppConstants {
 
     // MARK: - 音频
 
+    /// 默认音频采样率（Hz，48kHz 24-bit PCM，spec.md §6.1）。
+    public static let defaultAudioSampleRate: Int = 48_000
+
     /// 切点两侧强制交叉淡化的时长：20 毫秒（D7）。
     public static let audioCrossfadeUs: Int64 = 20_000
+
+    /// RMS 能量包络的滑窗时长：10 毫秒（T-03）。
+    public static let silenceFrameWindowUs: Int64 = 10_000
+
+    /// RMS 能量包络的步进间隔：5 毫秒，保证静音边界误差 ≤ 5ms（T-03）。
+    public static let silenceFrameHopUs: Int64 = 5_000
+
+    /// 识别为有效静音的最短时长：140 毫秒（T-03）。
+    public static let silenceMinDurationUs: Int64 = 140_000
+
+    /// 静音瞬态毛刺合并上限：20 毫秒内短脉冲视作同一静音段。
+    public static let silenceGlitchMergeUs: Int64 = 20_000
+
+    /// 判定静音的 RMS 阈值（dBFS）。
+    public static let silenceThresholdDbfs: Double = -38.0
+
+    /// 静音检测最小动态范围（dB）：低于此值说明高底噪平直，拒绝误检静音。
+    public static let silenceMinDynamicRangeDb: Double = 10.0
+
+    /// 候选切点向静音段吸附的最大搜索半径：20 毫秒（T-03）。
+    public static let silenceSnapSearchRadiusUs: Int64 = 20_000
+
+    /// 无 LLM 一键去静音时的最短删减空白：900 毫秒。
+    public static let autoCutMinSilenceUs: Int64 = 900_000
 
     /// 气口（切点前后保留的静音）取值下限：120 毫秒。
     public static let breathMinUs: Int64 = 120_000
@@ -55,6 +82,68 @@ public enum AppConstants {
 
     /// 两次缩放区间之间的最小间隔：小于此值就合并，避免画面抖动。
     public static let zoomMinGapUs: Int64 = 800_000
+
+    /// 点击结束后保持放大的延后时长：600 毫秒。
+    public static let zoomHoldPaddingUs: Int64 = 600_000
+
+    /// 快捷键手动打点缩放的默认总时长：2.4 秒。
+    public static let zoomBookmarkDurationUs: Int64 = 2_400_000
+
+    /// 弹簧动画固有角频率。
+    public static let springNaturalFrequency: Double = 10.0
+
+    /// 弹簧阻尼比：1.0（临界阻尼），保证单调递增且 0% 过冲（满足 ≤ 2%）。
+    public static let springDampingRatio: Double = 1.0
+
+    /// 光标平滑的最大允许偏离（归一化画布宽度）：1%。
+    public static let cursorMaxDeviation: Double = 0.01
+
+    /// 光标点击波纹持续时长：350 毫秒。
+    public static let cursorClickRippleDurationUs: Int64 = 350_000
+
+    /// 键盘快捷键角标悬浮显示时长：1.4 秒。
+    public static let keystrokeDisplayDurationUs: Int64 = 1_400_000
+
+    // MARK: - 磁盘预检与导出
+
+    /// 录制前磁盘预检默认估算时长：30 分钟。
+    public static let defaultPreflightDurationMinutes: Int = 30
+
+    /// 各采集轨估算写入速率（字节 / 分钟）。
+    public static let macScreenBytesPerMinute: Int64 = 900_000_000
+    public static let iosScreenBytesPerMinute: Int64 = 600_000_000
+    public static let cameraBytesPerMinute: Int64 = 400_000_000
+    public static let microphoneBytesPerMinute: Int64 = 30_000_000
+
+    /// 导出格式估算码率（字节 / 分钟）。
+    public static let export1080pBytesPerMinute: Int64 = 180_000_000
+    public static let export4kBytesPerMinute: Int64 = 480_000_000
+    public static let exportGifBytesPerMinute: Int64 = 45_000_000
+
+    /// GIF 导出默认帧率。
+    public static let gifDefaultFps: Int = 15
+
+    // MARK: - AI 与密钥
+
+    /// 单次会话云端 LLM 最大调用次数上限（D11）。
+    public static let llmMaxCallsPerSession: Int = 20
+
+    /// 云端 LLM 校验失败后的最大重试次数。
+    public static let llmMaxRetries: Int = 2
+
+    /// 系统钥匙串服务名（D11）。
+    public static let llmKeychainService: String = "local.focuscut.llm"
+
+    /// 默认云端 LLM 接口地址与模型名（用户可在原生设置窗口覆盖）。
+    public static let defaultLLMEndpoint: String = "https://api.openai.com/v1/chat/completions"
+    public static let defaultLLMModel: String = "gpt-4o-mini"
+    public static let llmEndpointDefaultsKey: String = "focuscut.llm.endpoint"
+    public static let llmModelDefaultsKey: String = "focuscut.llm.model"
+
+    // MARK: - 外部素材导入
+
+    /// 导入纯图片作为画面素材时的默认时长：10 秒。
+    public static let defaultImportedImageDurationUs: Int64 = 10_000_000
 
     // MARK: - 撤销与快照
 

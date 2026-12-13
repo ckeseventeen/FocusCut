@@ -12,22 +12,34 @@ public struct MouseEvent: Codable, Equatable, Sendable {
     public var y: Double
     /// 滚动量，仅 `scroll` 事件有。
     public var deltaY: Double?
+    /// 快捷键组合文本（如 `⌘K`），仅 `key_down` 事件有。
+    public var keyCombo: String?
 
-    public init(tUs: Int64, type: MouseEventType, x: Double, y: Double, deltaY: Double? = nil) {
+    public init(
+        tUs: Int64,
+        type: MouseEventType,
+        x: Double,
+        y: Double,
+        deltaY: Double? = nil,
+        keyCombo: String? = nil
+    ) {
         self.tUs = tUs
         self.type = type
         self.x = x
         self.y = y
         self.deltaY = deltaY
+        self.keyCombo = keyCombo
     }
 }
 
-/// 鼠标事件类型。
+/// 鼠标与快捷键事件类型。
 public enum MouseEventType: String, Codable, Equatable, Sendable, CaseIterable {
     case move
     case leftDown = "left_down"
     case leftUp = "left_up"
     case scroll
+    case keyDown = "key_down"
+    case zoomBookmark = "zoom_bookmark"
 }
 
 /// JSONL 读写。

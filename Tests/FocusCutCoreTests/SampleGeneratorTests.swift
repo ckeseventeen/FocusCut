@@ -27,7 +27,7 @@ struct SampleGeneratorTests {
         }
     }()
 
-    /// 取共享样本；测试结束由 `tearDown` 统一清理。
+    /// 取共享样本（进程退出后由系统临时目录回收）。
     private static func shared() throws -> (root: URL, package: ProjectPackage) {
         try sharedSample.get()
     }
@@ -183,7 +183,7 @@ struct SampleGeneratorTests {
             ]
         )
         // s1→s2 和 s2→s3 是切点；s3→s4 都是 keep，不是切点。
-        #expect(Commands_cutPoints(in: timeline) == [1_000, 2_000])
+        #expect(AudioMeasurement.cutPoints(in: timeline) == [1_000, 2_000])
     }
 
     @Test("全是 keep 段时没有切点")
@@ -194,7 +194,25 @@ struct SampleGeneratorTests {
                 Segment(id: "s2", sourceStartUs: 1_000, sourceEndUs: 2_000, status: .keep)
             ]
         )
-        #expect(Commands_cutPoints(in: timeline).isEmpty)
+        #expect(AudioMeasurement.cutPoints(in: timeline).isEmpty)
+    }
+
+    @Test("拼接切点测量：有声段尾接静音段头会被准确拦截")
+    func spliceVoiceToSilenceExceedsLimit() {
+        let silence = TimeRange(startUs: 8_000_000, endUs: 8_600_000)
+        let spec = SyntheticAudioSpec(durationUs: 10_000_000, startOffsetUs: 0, silences: [silence])
+        let wave = SyntheticAudio.render(spec)
+
+        let badTimeline = Timeline(segments: [
+            Segment(id: "s1", sourceStartUs: 0, sourceEndUs: 2_500_000, status: .keep),
+            Segment(id: "s2", sourceStartUs: 2_500_000, sourceEndUs: 8_300_000, status: .cut),
+            Segment(id: "s3", sourceStartUs: 8_300_000, sourceEndUs: 10_000_000, status: .keep)
+        ])
+
+        let report = AudioMeasurement.measureSplices(timeline: badTimeline, wave: wave)
+        #expect(report.cuts.count == 1)
+        #expect(report.hasFailure)
+        #expect(report.cuts[0].jumpDb > AudioMeasurement.cutJumpLimitDb)
     }
 
     // MARK: - 样本生成
@@ -265,11 +283,10 @@ struct SampleGeneratorTests {
 
         let mic = try #require(project.tracks.first { $0.type == .microphone })
         let wave = try package.loadWave(for: mic)
-        let report = AudioMeasurement.measureCuts(
-            cutPointsUs: Commands_cutPoints(in: timeline), wave: wave
-        )
+        let report = AudioMeasurement.measureSplices(timeline: timeline, wave: wave)
 
         #expect(!report.hasFailure)
+        #expect(report.cuts.count == 1)
         for cut in report.cuts {
             #expect(cut.jumpDb <= AudioMeasurement.cutJumpLimitDb)
         }
@@ -311,17 +328,4 @@ struct SampleGeneratorTests {
             .filter { $0.hasSuffix(".tmp") }
         #expect(leftovers.isEmpty)
     }
-}
-
-// CLI 的切点提取逻辑在 focuscut-cli target 里，测试无法直接引用；
-// 这里复刻同一份规则做纯逻辑验证（CLI 侧由 verify.sh 的端到端调用覆盖）。
-private func Commands_cutPoints(in timeline: Timeline) -> [Int64] {
-    var points: [Int64] = []
-    let segments = timeline.segments
-    for index in 1..<max(segments.count, 1) where segments.count > 1 {
-        if segments[index].status != segments[index - 1].status {
-            points.append(segments[index].sourceStartUs)
-        }
-    }
-    return points
 }

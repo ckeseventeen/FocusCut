@@ -1,152 +1,192 @@
 import SwiftUI
 
-/// 样式面板（ui.md §1「剪辑台」右栏）。
-///
-/// 改动实时反映到预览：壁纸、内边距、圆角、人像模式、套壳开关。
-/// 排布方向由 `DesignTokens.styleAxis` 决定：方案 A / B 竖排，方案 C 横排。
+/// 使用原生 Form 控件编辑画面样式、选择或导入壁纸，以及查看/补充工程轨道。
 struct StylePane: View {
 
     @Environment(\.designTokens) private var tokens
-    @State private var model: EditorModel
-    private let onExport: () -> Void
+    @Environment(\.isOffscreenShot) private var isOffscreenShot
+    let model: EditorModel
+    let onImport: (ImportedTrackRole) -> Void
+    @State private var sliderDragOriginStyle: Style?
 
-    init(model: EditorModel, onExport: @escaping () -> Void) {
-        _model = State(initialValue: model)
-        self.onExport = onExport
+    init(
+        model: EditorModel,
+        onImport: @escaping (ImportedTrackRole) -> Void = { _ in }
+    ) {
+        self.model = model
+        self.onImport = onImport
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.m) {
-            SectionLabel(text: "样式")
-
-            switch tokens.styleAxis {
-            case .vertical:
-                VStack(alignment: .leading, spacing: tokens.spacing.m) {
-                    wallpaperGroup
-                    geometryGroup
-                    portraitGroup
-                }
-            case .horizontal:
-                HStack(alignment: .top, spacing: tokens.spacing.l) {
-                    wallpaperGroup
-                    geometryGroup
-                    portraitGroup
-                }
-            }
-
-            Spacer(minLength: 0)
-
-            PrimaryButton(title: "导出", systemImage: "square.and.arrow.up", action: onExport)
+        if isOffscreenShot {
+            screenshotContent
+        } else {
+            nativeForm
         }
-        .padding(tokens.spacing.panelPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(tokens.palette.cardBackground)
     }
 
-    // MARK: - 分组
-
-    private var wallpaperGroup: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.xs) {
-            SectionLabel(text: "壁纸")
-            HStack(spacing: tokens.spacing.xs) {
-                ForEach(WallpaperOption.allCases) { option in
-                    Button {
-                        self.model.updateStyle { style in style.wallpaper = option.rawValue }
-                    } label: {
-                        WallpaperView(name: option.rawValue)
-                            .frame(width: tokens.spacing.xl, height: tokens.spacing.l)
-                            .clipShape(RoundedRectangle(cornerRadius: tokens.radii.control, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: tokens.radii.control, style: .continuous)
-                                    .stroke(
-                                        self.model.style.wallpaper == option.rawValue
-                                            ? tokens.palette.accent : tokens.palette.border,
-                                        lineWidth: self.model.style.wallpaper == option.rawValue ? 2 : 1
-                                    )
-                            )
+    private var nativeForm: some View {
+        Form {
+            Section("壁纸") {
+                Picker("背景", selection: Binding(
+                    get: { model.style.wallpaper },
+                    set: { value in model.updateStyle { $0.wallpaper = value } }
+                )) {
+                    ForEach(WallpaperOption.allCases) { option in
+                        Text(option.title).tag(option.rawValue)
                     }
-                    .buttonStyle(.plain)
-                    .help(option.title)
-                }
-            }
-        }
-    }
-
-    private var geometryGroup: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.xs) {
-            sliderRow(
-                title: "内边距",
-                valueText: "\(self.model.style.paddingPx)px",
-                value: Binding(
-                    get: { Double(self.model.style.paddingPx) },
-                    set: { newValue in self.model.updateStyle { style in style.paddingPx = Int(newValue) } }
-                ),
-                range: 0...120
-            )
-            sliderRow(
-                title: "圆角",
-                valueText: "\(self.model.style.cornerRadiusPx)px",
-                value: Binding(
-                    get: { Double(self.model.style.cornerRadiusPx) },
-                    set: { newValue in self.model.updateStyle { style in style.cornerRadiusPx = Int(newValue) } }
-                ),
-                range: 0...40
-            )
-        }
-    }
-
-    private var portraitGroup: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.xs) {
-            SectionLabel(text: "人像")
-            HStack(spacing: tokens.spacing.xxs) {
-                ForEach(PortraitModeOption.allCases) { option in
-                    Button {
-                        self.model.updateStyle { style in style.portraitMode = option.rawValue }
-                    } label: {
-                        Text(option.title)
-                            .font(.system(size: tokens.type.caption))
-                            .foregroundStyle(
-                                self.model.style.portraitMode == option.rawValue
-                                    ? tokens.palette.onAccent : tokens.palette.textPrimary
-                            )
-                            .padding(.horizontal, tokens.spacing.xs)
-                            .padding(.vertical, tokens.spacing.xxs)
-                            .background(
-                                self.model.style.portraitMode == option.rawValue
-                                    ? tokens.palette.accent : tokens.palette.textWeak.opacity(0.12)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: tokens.radii.control, style: .continuous))
+                    if isCustomWallpaper {
+                        Text(WallpaperOption.displayTitle(for: model.style.wallpaper))
+                            .tag(model.style.wallpaper)
                     }
-                    .buttonStyle(.plain)
                 }
+                .pickerStyle(.menu)
+
+                Button("导入自定义图片…", systemImage: "photo") {
+                    onImport(.wallpaper)
+                }
+                .buttonStyle(.bordered)
             }
 
-            SwitchControl(
-                title: "iOS 套壳",
-                isOn: Binding(
-                    get: { self.model.style.iosBezelEnabled },
-                    set: { newValue in self.model.updateStyle { style in style.iosBezelEnabled = newValue } }
+            Section("画面") {
+                LabeledContent("内边距", value: "\(model.style.paddingPx) px")
+                Slider(
+                    value: Binding(
+                        get: { Double(model.style.paddingPx) },
+                        set: { value in model.previewStyle { $0.paddingPx = Int(value) } }
+                    ),
+                    in: 0...120,
+                    step: 4,
+                    onEditingChanged: handleStyleSliderEditing
                 )
-            )
+                .accessibilityLabel("内边距")
+
+                LabeledContent("画面圆角", value: "\(model.style.cornerRadiusPx) px")
+                Slider(
+                    value: Binding(
+                        get: { Double(model.style.cornerRadiusPx) },
+                        set: { value in model.previewStyle { $0.cornerRadiusPx = Int(value) } }
+                    ),
+                    in: 0...40,
+                    step: 2,
+                    onEditingChanged: handleStyleSliderEditing
+                )
+                .accessibilityLabel("画面圆角")
+            }
+
+            Section("人像") {
+                Picker("人像模式", selection: Binding(
+                    get: { model.style.portraitMode },
+                    set: { value in model.updateStyle { $0.portraitMode = value } }
+                )) {
+                    ForEach(PortraitModeOption.allCases) { option in
+                        Text(option.title).tag(option.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            Section("交互增强") {
+                Toggle("iOS 设备边框", isOn: Binding(
+                    get: { model.style.iosBezelEnabled },
+                    set: { value in model.updateStyle { $0.iosBezelEnabled = value } }
+                ))
+                Toggle("平滑光标", isOn: Binding(
+                    get: { model.style.cursorEnabled },
+                    set: { value in model.updateStyle { $0.cursorEnabled = value } }
+                ))
+                Toggle("点击波纹", isOn: Binding(
+                    get: { model.style.clickEffectEnabled },
+                    set: { value in model.updateStyle { $0.clickEffectEnabled = value } }
+                ))
+                Toggle("快捷键角标", isOn: Binding(
+                    get: { model.style.keystrokeOverlayEnabled },
+                    set: { value in model.updateStyle { $0.keystrokeOverlayEnabled = value } }
+                ))
+            }
+
+            Section("工程素材（\(model.project.tracks.count) 轨）") {
+                ForEach(model.project.tracks, id: \.id) { track in
+                    LabeledContent(trackRoleTitle(track.type)) {
+                        Text(track.device ?? URL(fileURLWithPath: track.file).lastPathComponent)
+                            .font(.caption)
+                            .lineLimit(1)
+                    }
+                }
+                HStack {
+                    Button("添摄像头", systemImage: "video") {
+                        onImport(.camera)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("换配音", systemImage: "waveform") {
+                        onImport(.microphone)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(tokens.palette.windowBackground)
+    }
+
+    private var screenshotContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("样式").font(.title3.weight(.semibold))
+            Group {
+                Text("壁纸").font(.headline)
+                Label(WallpaperOption.displayTitle(for: model.style.wallpaper), systemImage: "paintpalette")
+                Divider()
+                Text("画面").font(.headline)
+                LabeledContent("内边距", value: "\(model.style.paddingPx) px")
+                LabeledContent("画面圆角", value: "\(model.style.cornerRadiusPx) px")
+                Divider()
+                Text("人像").font(.headline)
+                LabeledContent("人像模式", value: PortraitModeOption.displayTitle(for: model.style.portraitMode))
+                Divider()
+                Text("交互增强").font(.headline)
+                screenshotOption("iOS 设备边框", enabled: model.style.iosBezelEnabled)
+                screenshotOption("平滑光标", enabled: model.style.cursorEnabled)
+                screenshotOption("点击波纹", enabled: model.style.clickEffectEnabled)
+                screenshotOption("快捷键角标", enabled: model.style.keystrokeOverlayEnabled)
+            }
+            .font(.callout)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func screenshotOption(_ title: String, enabled: Bool) -> some View {
+        Label(title, systemImage: enabled ? "checkmark.square.fill" : "square")
+            .foregroundStyle(enabled ? Color.primary : Color.secondary)
+    }
+
+    private var isCustomWallpaper: Bool {
+        WallpaperOption(rawValue: model.style.wallpaper) == nil
+    }
+
+    private func trackRoleTitle(_ type: TrackType) -> String {
+        switch type {
+        case .macScreen: return "主画面"
+        case .iosScreen: return "iOS 画面"
+        case .camera: return "摄像头"
+        case .microphone: return "音轨"
+        case .systemAudio: return "系统声音"
         }
     }
 
-    private func sliderRow(
-        title: String, valueText: String, value: Binding<Double>, range: ClosedRange<Double>
-    ) -> some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.xxs) {
-            HStack {
-                Text(title)
-                    .font(.system(size: tokens.type.caption))
-                    .foregroundStyle(tokens.palette.textSecondary)
-                Spacer(minLength: 0)
-                Text(valueText)
-                    .font(.system(size: tokens.type.caption, design: .monospaced))
-                    .foregroundStyle(tokens.palette.textSecondary)
+    private func handleStyleSliderEditing(_ editing: Bool) {
+        if editing {
+            if sliderDragOriginStyle == nil {
+                sliderDragOriginStyle = model.style
             }
-            Slider(value: value, in: range, step: 4)
-                .controlSize(.small)
-                .tint(tokens.palette.accent)
+        } else if let origin = sliderDragOriginStyle {
+            sliderDragOriginStyle = nil
+            model.commitStyleDrag(from: origin)
         }
     }
 }

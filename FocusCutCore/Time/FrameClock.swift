@@ -10,6 +10,7 @@ public struct FrameClock: Equatable, Sendable {
     public let fps: Int
 
     public init(fps: Int) {
+        precondition(fps > 0, "帧率必须大于 0")
         self.fps = fps
     }
 
@@ -20,9 +21,12 @@ public struct FrameClock: Equatable, Sendable {
         1_000_000 / Int64(fps)
     }
 
-    /// 帧号 → 该帧起点的微秒时间。
+    /// 帧号 → 该帧起点的微秒时间（正帧号向上取整，保证 `frameIndex(forUs: us(forFrame: n)) == n` 且 `snapToFrame` 幂等）。
     public func us(forFrame frame: Int) -> Int64 {
-        Int64(frame) * 1_000_000 / Int64(fps)
+        guard frame > 0 else {
+            return Int64(frame) * 1_000_000 / Int64(fps)
+        }
+        return (Int64(frame) * 1_000_000 + Int64(fps) - 1) / Int64(fps)
     }
 
     /// 微秒时间 → 所在帧的帧号（向下取整）。
@@ -37,7 +41,7 @@ public struct FrameClock: Equatable, Sendable {
         return Int(durationUs * Int64(fps) / 1_000_000)
     }
 
-    /// 把微秒时间吸附到最近的帧边界。
+    /// 把微秒时间向下吸附到所在帧的起始边界。
     public func snapToFrame(_ us: Int64) -> Int64 {
         self.us(forFrame: frameIndex(forUs: us))
     }

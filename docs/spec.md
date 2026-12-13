@@ -28,15 +28,15 @@
 
 | 功能 | 说明 | 版本 |
 |---|---|---|
-| 菜单栏录制器 | 多选画面源、摄像头、麦克风；开始/停止；全局快捷键停止 | MVP |
+| 菜单栏录制器 | 多选画面源（全屏/单窗口/区域 + 排除指定窗口）、摄像头、麦克风；开始/停止；全局快捷键停止 | MVP |
 | 分轨采集与落盘 | 每路源独立文件，写入 `.focuscut` 工程包；统一主机时钟算 `startOffsetUs` | MVP |
-| 鼠标事件录制 | 事件驱动 + 定时兜底；归一化坐标；点击、拖拽、滚轮 | MVP |
-| 崩溃恢复 | 录制前先写工程元信息；鼠标事件 JSONL 流式追加；异常中断后能重新打开 | MVP |
-| 合成渲染管线 | 背景 + 留白 + 圆角投影；鼠标点击自动弹簧缩放；人像层（虚化 / 抠图）；iOS 套壳 | MVP |
-| 导出 | VideoToolbox 硬件编码；1080p / 4K 60fps；导出失败可重试 | MVP |
+| 鼠标与按键事件录制 | 事件驱动 + 定时兜底；归一化坐标；点击、拖拽、滚轮、`key_down` 快捷键、`zoom_bookmark` 打点 | MVP |
+| 崩溃恢复 | 录制前先写工程元信息；事件 JSONL 流式追加；异常中断后能重新打开 | MVP |
+| 合成渲染管线 | 背景 + 留白 + 圆角投影；弹簧自动缩放；独立平滑光标与点击波纹；快捷键角标叠加；人像层（虚化 / 抠图）；iOS 套壳 | MVP |
+| 导出 | VideoToolbox 硬件编码 1080p / 4K 60fps MP4、GIF 动图、FCPXML；导出失败可重试 | MVP |
 | 磁盘空间预检 | 录制前按分辨率、帧率、编码估算所需空间，不足时阻止开始 | MVP |
-| 本地转写 | WhisperKit 生成字级时间戳文稿 | MVP |
-| LLM 语义粗剪 | 生成 `timeline.json` 的 cut 标记；修正专业名词拼写 | MVP |
+| 本地转写 | 本机离线语音转写生成字级时间戳文稿，支持 Whisper CLI 外部加速与静音提取兜底 | MVP |
+| 一键去静音与 LLM 语义粗剪 | 支持纯本地一键切除长静音，以及云端 LLM 生成 `timeline.json` 的 cut 标记与名词修正 | MVP |
 | 文本驱动剪辑台 | 左侧逐字稿、中间预览、右侧样式、底部时间条；删字即删画面 | MVP |
 | 切点安全 | 刀位吸附到静音段；切点两侧强制交叉淡化；气口向静音段内部取 | MVP |
 | EDL 校验器 | 范围、单调、不重叠、引用存在四项校验，不通过不落盘 | MVP |
@@ -132,7 +132,10 @@
     "paddingPx": 64,
     "cornerRadiusPx": 20,
     "portraitMode": "blur_background",
-    "iosBezelEnabled": true
+    "iosBezelEnabled": true,
+    "cursorEnabled": true,
+    "clickEffectEnabled": true,
+    "keystrokeOverlayEnabled": false
   },
   "tracks": [
     { "id": "t_mac", "type": "mac_screen", "file": "media/mac_screen.mov", "startOffsetUs": 0 },
@@ -201,9 +204,11 @@
 {"tUs": 1302000, "type": "left_down", "x": 0.412, "y": 0.633}
 {"tUs": 1348000, "type": "left_up", "x": 0.415, "y": 0.631}
 {"tUs": 1400000, "type": "scroll", "x": 0.415, "y": 0.631, "deltaY": -3}
+{"tUs": 1520000, "type": "key_down", "x": 0.415, "y": 0.631, "keyCombo": "⌘K"}
+{"tUs": 1680000, "type": "zoom_bookmark", "x": 0.415, "y": 0.631}
 ```
 
-`tUs` 是主机时钟时间戳换算到媒体时间后的微秒值。坐标是相对捕获源的归一化值。
+`tUs` 是主机时钟时间戳换算到媒体时间后的微秒值。坐标是相对捕获源的归一化值；`cursorEnabled`、`clickEffectEnabled`、`keystrokeOverlayEnabled` 及 `key_down`、`zoom_bookmark` 均向后兼容，缺失时按默认值处理。
 
 ### 6.5 transcript.json
 
@@ -269,9 +274,9 @@
 | `validate` | 校验 `timeline.json`，输出结构化错误 |
 | `measure-sync` | 测量各轨时间偏移，输出 JSON |
 | `measure-cuts` | 测量切点处音频峰值跳变，输出 JSON |
-| `transcribe` | 对 `mic.wav` 跑转写，写 `transcript.json` |
-| `rough-cut` | 调用 LLM 生成粗剪 EDL 并过校验 |
-| `export` | 导出成片，可选 `--measure` 输出耗时 JSON |
+| `transcribe` | 对 `mic.wav` 跑本机转写（支持 `--engine auto\|apple\|whisper\|silence`），写 `transcript.json` |
+| `rough-cut` | 支持 `--offline` 一键去静音，或调用 LLM 生成粗剪 EDL 并过校验 |
+| `export` | 导出成片（支持 `--format mp4\|gif\|fcpxml`、`--preset 1080p\|4k`、`--out`），可选 `--measure` 输出耗时 JSON |
 | `make-sample` | 生成合成样本工程包（已知正确答案） |
 
 ### 7.5 常量

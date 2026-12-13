@@ -1,0 +1,158 @@
+import Foundation
+
+extension EditorModel {
+
+    // MARK: - 撤销 / 重做（单一有序日志，内存与磁盘严格同步）
+
+    func undo() {
+        guard let record = undoJournal.last else { return }
+        switch record {
+        case .timelineDisk:
+            guard let snapshotStore else { return }
+            do {
+                let restored = try snapshotStore.undo()
+                _ = undoJournal.popLast()
+                redoJournal.append(.timelineDisk)
+                timeline = restored.timeline
+            } catch {
+                pipelineMessage = "撤销时间线失败：\(error.localizedDescription)"
+                return
+            }
+        case .styleDisk(let before, let after):
+            guard persistStyleToDisk(before) else { return }
+            _ = undoJournal.popLast()
+            redoJournal.append(.styleDisk(before: before, after: after))
+            style = before
+        case .memory(let snapshot):
+            _ = undoJournal.popLast()
+            redoJournal.append(.memory(Snapshot(timeline: timeline, style: style)))
+            timeline = snapshot.timeline
+            style = snapshot.style
+        }
+        validationErrors = []
+        onPlayheadOrStyleChanged?()
+    }
+
+    func redo() {
+        guard let record = redoJournal.last else { return }
+        switch record {
+        case .timelineDisk:
+            guard let snapshotStore else { return }
+            do {
+                let restored = try snapshotStore.redo()
+                _ = redoJournal.popLast()
+                undoJournal.append(.timelineDisk)
+                timeline = restored.timeline
+            } catch {
+                pipelineMessage = "重做时间线失败：\(error.localizedDescription)"
+                return
+            }
+        case .styleDisk(let before, let after):
+            guard persistStyleToDisk(after) else { return }
+            _ = redoJournal.popLast()
+            undoJournal.append(.styleDisk(before: before, after: after))
+            style = after
+        case .memory(let snapshot):
+            _ = redoJournal.popLast()
+            undoJournal.append(.memory(Snapshot(timeline: timeline, style: style)))
+            timeline = snapshot.timeline
+            style = snapshot.style
+        }
+        validationErrors = []
+        onPlayheadOrStyleChanged?()
+    }
+
+    // MARK: - 内部提交
+
+    func applyEdit(timeline transform: (inout Timeline) -> Void) {
+        var candidate = timeline
+        transform(&candidate)
+        commit(candidate, style: nil)
+    }
+
+    func applyEdit(style transform: (inout Style) -> Void) {
+        var candidate = style
+        transform(&candidate)
+        commit(timeline, style: candidate)
+    }
+
+    func commit(_ candidateTimeline: Timeline, style candidateStyle: Style?) {
+        let timelineChanged = candidateTimeline != timeline
+        let styleChanged = candidateStyle != nil && candidateStyle != style
+        guard timelineChanged || styleChanged else { return }
+
+        let result = EDLValidator.validate(
+            timeline: candidateTimeline,
+            sourceDurationUs: project.sourceDurationUs
+        )
+        guard result.isValid else {
+            validationErrors = result.errors
+            return
+        }
+
+        if let snapshotStore {
+            if timelineChanged {
+                do {
+                    _ = try snapshotStore.commit(candidateTimeline, sourceDurationUs: project.sourceDurationUs)
+                } catch SnapshotError.validationFailed(let errs) {
+                    validationErrors = errs
+                    return
+                } catch {
+                    pipelineMessage = error.localizedDescription
+                    return
+                }
+                undoJournal.append(.timelineDisk)
+                trimDiskJournalIfNeeded()
+                redoJournal.removeAll()
+                timeline = candidateTimeline
+            }
+            if let newStyle = candidateStyle, newStyle != style {
+                let previousStyle = style
+                guard persistStyleToDisk(newStyle) else { return }
+                undoJournal.append(.styleDisk(before: previousStyle, after: newStyle))
+                redoJournal.removeAll()
+                style = newStyle
+            }
+        } else {
+            undoJournal.append(.memory(Snapshot(timeline: timeline, style: style)))
+            redoJournal.removeAll()
+            timeline = candidateTimeline
+            if let newStyle = candidateStyle {
+                style = newStyle
+            }
+        }
+        validationErrors = []
+        onPlayheadOrStyleChanged?()
+    }
+
+    func persistStyleToDisk(_ newStyle: Style) -> Bool {
+        guard let package else { return true }
+        var updatedProject = project
+        updatedProject.style = newStyle
+        do {
+            try package.writeJSON(updatedProject, to: package.projectJSON)
+            return true
+        } catch {
+            pipelineMessage = "保存样式失败：\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func trimDiskJournalIfNeeded() {
+        let limit = snapshotStore?.retentionCount ?? AppConstants.snapshotRetentionCount
+        var diskCount = undoJournal.reduce(0) { $0 + ($1 == .timelineDisk ? 1 : 0) }
+        while diskCount > limit, let firstDiskIdx = undoJournal.firstIndex(of: .timelineDisk) {
+            undoJournal.remove(at: firstDiskIdx)
+            diskCount -= 1
+        }
+    }
+
+    func recordExternalTimelineCommit(_ updated: Timeline) {
+        timeline = updated
+        if snapshotStore != nil {
+            undoJournal.append(.timelineDisk)
+            trimDiskJournalIfNeeded()
+            redoJournal.removeAll()
+        }
+    }
+}

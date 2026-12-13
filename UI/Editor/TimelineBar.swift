@@ -1,164 +1,251 @@
 import SwiftUI
 
-/// 底部时间条（ui.md §1「剪辑台」）。
+/// 底部专业多轨时间轴（左轨道头+快捷切分/加缩放钮 + 精密刻度尺 + 画面段轨 + 缩放胶囊轨 + 播放头）。
 ///
-/// 显示：刻度、段（keep / cut）、缩放块、布局点、播放头。
-/// 交互（ui.md §2）：拖动缩放块调整区间；点布局点切换布局；拖动刻度区移动播放头。
-///
-/// 横轴是**源时间**（D3）；时间线时间由 segments 推导，不在这里画第二套刻度。
+/// 横轴始终是**源时间**（D3），确保剪掉一段后其余缩放或段落不会漂移。
 struct TimelineBar: View {
 
     @Environment(\.designTokens) private var tokens
-    @State private var model: EditorModel
-    /// 拖动缩放块时记下起始位置，避免每次 `onChanged` 累加漂移。
+    let model: EditorModel
+    /// 拖动缩放块时记下起始位置与拖动前的时间线快照，结束时只写一次撤销快照。
     @State private var zoomDragOrigins: [String: Int64] = [:]
+    @State private var zoomDragOriginTimelines: [String: Timeline] = [:]
+
+    private let headerWidth: CGFloat = 92
+    private let rulerHeight: CGFloat = 24
+    private let segmentLaneHeight: CGFloat = 54
+    private let zoomLaneHeight: CGFloat = 34
 
     init(model: EditorModel) {
-        _model = State(initialValue: model)
+        self.model = model
     }
 
     var body: some View {
+        HStack(spacing: 0) {
+            trackHeaders
+                .frame(width: headerWidth)
+            Rectangle()
+                .fill(tokens.palette.border)
+                .frame(width: 1)
+            lanesArea
+        }
+        .frame(height: tokens.metrics.timelineHeight)
+        .background(tokens.palette.chromeBackground)
+    }
+
+    // MARK: - 左侧轨道头
+
+    private var trackHeaders: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Timecode.string(us: model.playheadUs))
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(tokens.palette.recording)
+                .frame(height: rulerHeight, alignment: .leading)
+
+            HStack(spacing: 4) {
+                Image(systemName: "film")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(tokens.palette.accent)
+                Text("画面")
+                    .font(.system(size: tokens.type.caption, weight: .semibold))
+                    .foregroundStyle(tokens.palette.textSecondary)
+                Spacer(minLength: 0)
+                Button {
+                    model.splitSegmentAtPlayhead()
+                } label: {
+                    Image(systemName: "scissors")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(tokens.palette.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .help("在播放头处切开片段")
+            }
+            .frame(height: segmentLaneHeight, alignment: .leading)
+
+            HStack(spacing: 4) {
+                Image(systemName: "plus.magnifyingglass")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(tokens.palette.warning)
+                Text("缩放")
+                    .font(.system(size: tokens.type.caption, weight: .semibold))
+                    .foregroundStyle(tokens.palette.textSecondary)
+                Spacer(minLength: 0)
+                Button {
+                    model.addZoomAtPlayhead()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(tokens.palette.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .help("在播放头处新增自动缩放")
+            }
+            .frame(height: zoomLaneHeight, alignment: .leading)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // MARK: - 右侧轨道区域
+
+    private var lanesArea: some View {
         GeometryReader { proxy in
-            let inset = tokens.spacing.panelPadding
+            let inset = tokens.spacing.m
             let width = max(1, proxy.size.width - inset * 2)
-            let duration = max(1, self.model.project.sourceDurationUs)
+            let duration = max(1, model.project.sourceDurationUs)
+            let playheadX = x(model.playheadUs, width: width, duration: duration)
 
             ZStack(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: tokens.spacing.xs) {
+                VStack(alignment: .leading, spacing: 8) {
                     ruler(width: width, duration: duration)
                     segmentLane(width: width, duration: duration)
                     zoomLane(width: width, duration: duration)
                 }
 
-                Rectangle()
-                    .fill(tokens.palette.recording)
-                    .frame(width: 2, height: proxy.size.height)
-                    .offset(x: x(self.model.playheadUs, width: width, duration: duration))
+                TimelinePlayheadNeedle(height: proxy.size.height - 8)
+                    .offset(x: playheadX - 6, y: 2)
                     .allowsHitTesting(false)
             }
             .padding(.horizontal, inset)
-            .padding(.vertical, tokens.spacing.s)
+            .padding(.vertical, 10)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         }
-        .frame(height: tokens.metrics.timelineHeight)
-        .background(tokens.palette.cardBackground)
     }
-
-    // MARK: - 换算
 
     private func x(_ us: Int64, width: CGFloat, duration: Int64) -> CGFloat {
         CGFloat(us) / CGFloat(duration) * width
     }
 
-    private var laneHeight: CGFloat {
-        tokens.metrics.timelineHeight / 5
-    }
-
-    // MARK: - 刻度
+    // MARK: - 精密刻度尺（杜绝末端时间戳碰撞）
 
     private func ruler(width: CGFloat, duration: Int64) -> some View {
-        let interval = max(1, duration / 4)
+        let majorInterval = max(1, duration / 4)
+        let minorTicks = 20
+
         return ZStack(alignment: .topLeading) {
-            ForEach(0...4, id: \.self) { index in
-                let us = Int64(index) * interval
-                Text(Timecode.string(us: us))
-                    .font(.system(size: tokens.type.caption, design: .monospaced))
-                    .foregroundStyle(tokens.palette.textWeak)
-                    // 整体右移一个最小间距：播放头停在 0 秒时，红色竖线不会压住第一个字符。
-                    .offset(
-                        x: min(x(us, width: width, duration: duration), max(0, width - tokens.spacing.xl * 2))
-                            + tokens.spacing.xxs
-                    )
+            Rectangle()
+                .fill(tokens.palette.border)
+                .frame(height: 1)
+                .offset(y: rulerHeight - 1)
+
+            ForEach(0...minorTicks, id: \.self) { tick in
+                let isMajor = tick % 5 == 0
+                let tickX = CGFloat(tick) / CGFloat(minorTicks) * width
+                Rectangle()
+                    .fill(isMajor ? tokens.palette.textSecondary.opacity(0.6) : tokens.palette.textWeak.opacity(0.4))
+                    .frame(width: 1, height: isMajor ? 7 : 4)
+                    .offset(x: min(tickX, max(0, width - 1)), y: rulerHeight - (isMajor ? 7 : 4))
+            }
+
+            ForEach(0...3, id: \.self) { index in
+                let us = Int64(index) * majorInterval
+                let labelX = index == 0 ? 12 : x(us, width: width, duration: duration) + 4
+                if labelX + 125 < width || index == 0 {
+                    Text(Timecode.string(us: us))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(tokens.palette.textSecondary)
+                        .offset(x: labelX, y: 1)
+                }
+            }
+
+            if width >= 260 {
+                HStack {
+                    Spacer(minLength: 0)
+                    Text(Timecode.string(us: duration))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(tokens.palette.textSecondary)
+                }
+                .frame(width: width)
+                .offset(y: 1)
             }
         }
-        .frame(height: laneHeight * 0.6, alignment: .topLeading)
+        .frame(width: width, height: rulerHeight, alignment: .topLeading)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
                     let ratio = min(max(0, value.location.x / width), 1)
-                    self.model.playheadUs = Int64(ratio * CGFloat(duration))
+                    model.playheadUs = Int64(ratio * CGFloat(duration))
                 }
         )
     }
 
-    // MARK: - 段
+    // MARK: - 画面段轨
 
     private func segmentLane(width: CGFloat, duration: Int64) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(self.model.timeline.segments, id: \.id) { segment in
+            ForEach(model.timeline.segments, id: \.id) { segment in
                 let startX = x(segment.sourceStartUs, width: width, duration: duration)
                 let endX = x(segment.sourceEndUs, width: width, duration: duration)
+                let segWidth = max(4, endX - startX - 3)
 
-                RoundedRectangle(cornerRadius: tokens.radii.control, style: .continuous)
-                    .fill(
-                        segment.status == .keep
-                            ? tokens.palette.accent.opacity(0.22)
-                            : tokens.palette.textWeak.opacity(0.18)
-                    )
-                    .frame(width: max(2, endX - startX - 2), height: laneHeight)
-                    .overlay(alignment: .leading) {
-                        if segment.status == .keep {
-                            Button {
-                                self.model.toggleLayout(segmentID: segment.id)
-                            } label: {
-                                Circle()
-                                    .fill(tokens.palette.accent)
-                                    .frame(width: tokens.spacing.s, height: tokens.spacing.s)
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.leading, tokens.spacing.xxs)
-                            .help("切换该段的布局")
-                        }
+                TimelineSegmentCard(
+                    segment: segment,
+                    width: segWidth,
+                    height: segmentLaneHeight,
+                    onToggleLayout: { model.toggleLayout(segmentID: segment.id) },
+                    onToggleCut: { model.toggleSegmentCut(segmentID: segment.id) },
+                    onSplitAtPlayhead: { model.splitSegmentAtPlayhead() },
+                    onSeekRatio: { ratio in
+                        model.playheadUs = segment.sourceStartUs + Int64(ratio * Double(segment.range.durationUs))
                     }
-                    .overlay(alignment: .topTrailing) {
-                        if let reason = segment.reason {
-                            Text(reason)
-                                .font(.system(size: tokens.type.caption))
-                                .foregroundStyle(tokens.palette.textSecondary)
-                                .padding(.trailing, tokens.spacing.xxs)
-                                .lineLimit(1)
-                        }
-                    }
-                    .offset(x: startX)
+                )
+                .offset(x: startX)
             }
         }
-        .frame(height: laneHeight, alignment: .topLeading)
+        .frame(width: width, height: segmentLaneHeight, alignment: .topLeading)
     }
 
-    // MARK: - 缩放块
+    // MARK: - 缩放胶囊轨
 
     private func zoomLane(width: CGFloat, duration: Int64) -> some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(self.model.timeline.zooms, id: \.id) { zoom in
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: tokens.radii.control, style: .continuous)
+                .fill(tokens.palette.windowBackground.opacity(0.65))
+                .overlay(
+                    RoundedRectangle(cornerRadius: tokens.radii.control, style: .continuous)
+                        .stroke(tokens.palette.border, lineWidth: 0.75)
+                )
+
+            ForEach(model.timeline.zooms, id: \.id) { zoom in
                 let startX = x(zoom.sourceStartUs, width: width, duration: duration)
                 let endX = x(zoom.sourceEndUs, width: width, duration: duration)
+                let blockWidth = max(44, endX - startX)
 
-                Capsule()
-                    .fill(tokens.palette.warning.opacity(0.55))
-                    .frame(width: max(4, endX - startX), height: laneHeight * 0.6)
-                    .overlay(
-                        Text(String(format: "%.1f×", zoom.scale))
-                            .font(.system(size: tokens.type.caption, design: .monospaced))
-                            .foregroundStyle(tokens.palette.textPrimary)
-                    )
+                TimelineZoomBlock(zoom: zoom, width: blockWidth, height: zoomLaneHeight - 6)
                     .offset(x: startX)
+                    .contextMenu {
+                        ForEach([1.4, 1.6, 2.0, 2.4], id: \.self) { scale in
+                            Button(String(format: "缩放 %.1f×", scale)) {
+                                model.setZoomScale(id: zoom.id, scale: scale)
+                            }
+                        }
+                        Divider()
+                        Button("删除此缩放", role: .destructive) {
+                            model.deleteZoom(id: zoom.id)
+                        }
+                    }
                     .gesture(
                         DragGesture()
                             .onChanged { value in
-                                let origin = self.zoomDragOrigins[zoom.id] ?? zoom.sourceStartUs
-                                if self.zoomDragOrigins[zoom.id] == nil {
-                                    self.zoomDragOrigins[zoom.id] = zoom.sourceStartUs
+                                let origin = zoomDragOrigins[zoom.id] ?? zoom.sourceStartUs
+                                if zoomDragOrigins[zoom.id] == nil {
+                                    zoomDragOrigins[zoom.id] = zoom.sourceStartUs
+                                    zoomDragOriginTimelines[zoom.id] = model.timeline
                                 }
                                 let deltaUs = Int64(value.translation.width / width * CGFloat(duration))
-                                self.model.nudgeZoom(id: zoom.id, toStartUs: origin + deltaUs)
+                                model.previewNudgeZoom(id: zoom.id, toStartUs: origin + deltaUs)
                             }
                             .onEnded { _ in
-                                self.zoomDragOrigins[zoom.id] = nil
+                                if let originTimeline = zoomDragOriginTimelines.removeValue(forKey: zoom.id) {
+                                    model.commitZoomDrag(from: originTimeline)
+                                }
+                                zoomDragOrigins[zoom.id] = nil
                             }
                     )
             }
         }
-        .frame(height: laneHeight * 0.6, alignment: .topLeading)
+        .frame(width: width, height: zoomLaneHeight, alignment: .leading)
     }
 }

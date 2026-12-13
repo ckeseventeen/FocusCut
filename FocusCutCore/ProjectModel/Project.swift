@@ -71,19 +71,90 @@ public struct Style: Codable, Equatable, Sendable {
     public var cornerRadiusPx: Int
     public var portraitMode: String
     public var iosBezelEnabled: Bool
+    /// 是否独立渲染平滑光标（缺省向后兼容默认为 true）。
+    public var cursorEnabled: Bool
+    /// 是否在点击处渲染波纹动效（缺省向后兼容默认为 true）。
+    public var clickEffectEnabled: Bool
+    /// 是否在画布上叠加键盘快捷键角标（缺省向后兼容默认为 false）。
+    public var keystrokeOverlayEnabled: Bool
 
     public init(
         wallpaper: String,
         paddingPx: Int,
         cornerRadiusPx: Int,
         portraitMode: String,
-        iosBezelEnabled: Bool
+        iosBezelEnabled: Bool,
+        cursorEnabled: Bool = true,
+        clickEffectEnabled: Bool = true,
+        keystrokeOverlayEnabled: Bool = false
     ) {
         self.wallpaper = wallpaper
         self.paddingPx = paddingPx
         self.cornerRadiusPx = cornerRadiusPx
         self.portraitMode = portraitMode
         self.iosBezelEnabled = iosBezelEnabled
+        self.cursorEnabled = cursorEnabled
+        self.clickEffectEnabled = clickEffectEnabled
+        self.keystrokeOverlayEnabled = keystrokeOverlayEnabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case wallpaper, paddingPx, cornerRadiusPx, portraitMode, iosBezelEnabled
+        case cursorEnabled, clickEffectEnabled, keystrokeOverlayEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        wallpaper = try container.decode(String.self, forKey: .wallpaper)
+        paddingPx = try container.decode(Int.self, forKey: .paddingPx)
+        cornerRadiusPx = try container.decode(Int.self, forKey: .cornerRadiusPx)
+        portraitMode = try container.decode(String.self, forKey: .portraitMode)
+        iosBezelEnabled = try container.decode(Bool.self, forKey: .iosBezelEnabled)
+        cursorEnabled = try container.decodeIfPresent(Bool.self, forKey: .cursorEnabled) ?? true
+        clickEffectEnabled = try container.decodeIfPresent(Bool.self, forKey: .clickEffectEnabled) ?? true
+        keystrokeOverlayEnabled = try container.decodeIfPresent(Bool.self, forKey: .keystrokeOverlayEnabled) ?? false
+    }
+}
+
+/// 屏幕采集范围（整屏、单窗口或自定义归一化区域）。
+public enum CaptureScope: Codable, Equatable, Sendable {
+    case fullDisplay(displayID: UInt32?)
+    case window(windowID: UInt32, title: String)
+    case region(x: Double, y: Double, width: Double, height: Double)
+}
+
+/// 采集会话配置（供 Capture 层与 UI 层跨模块共享）。
+public struct CaptureConfiguration: Equatable, Sendable {
+    public var scope: CaptureScope
+    public var excludedWindowIDs: [UInt32]
+    public var hideSystemCursor: Bool
+    public var captureSystemAudio: Bool
+    public var captureIOSDeviceID: String?
+    public var captureCameraID: String?
+    public var captureMicrophoneID: String?
+    public var recordKeystrokes: Bool
+    public var canvas: Canvas
+
+    public init(
+        scope: CaptureScope = .fullDisplay(displayID: nil),
+        excludedWindowIDs: [UInt32] = [],
+        hideSystemCursor: Bool = true,
+        captureSystemAudio: Bool = true,
+        captureIOSDeviceID: String? = nil,
+        captureCameraID: String? = nil,
+        captureMicrophoneID: String? = nil,
+        recordKeystrokes: Bool = true,
+        canvas: Canvas = Canvas(width: 3840, height: 2160, fps: AppConstants.defaultFrameRate)
+    ) {
+        self.scope = scope
+        self.excludedWindowIDs = excludedWindowIDs
+        self.hideSystemCursor = hideSystemCursor
+        self.captureSystemAudio = captureSystemAudio
+        self.captureIOSDeviceID = captureIOSDeviceID
+        self.captureCameraID = captureCameraID
+        self.captureMicrophoneID = captureMicrophoneID
+        self.recordKeystrokes = recordKeystrokes
+        self.canvas = canvas
     }
 }
 

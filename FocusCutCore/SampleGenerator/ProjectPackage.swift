@@ -23,6 +23,7 @@ public struct ProjectPackage: Sendable {
     public var dataDirectory: URL { root.appendingPathComponent("data") }
     public var historyDirectory: URL { root.appendingPathComponent("timeline.history") }
     public var derivedDirectory: URL { root.appendingPathComponent("derived") }
+    public var assetsDirectory: URL { root.appendingPathComponent("assets") }
 
     /// 轨道文件相对工程包根目录的 URL。
     public func trackURL(_ track: Track) -> URL {

@@ -27,7 +27,7 @@ enum ShotRenderer {
         return URL(fileURLWithPath: arguments[index + 1])
     }
 
-    /// 渲染全部方案的全部截图。失败时退出码非 0。
+    /// 渲染原生 macOS 界面的全部截图。失败时退出码非 0。
     static func renderAll(to directory: URL) {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -41,6 +41,7 @@ enum ShotRenderer {
             for shot in shots(for: tokens) {
                 let view = shot.view
                     .environment(\.designTokens, tokens)
+                    .environment(\.isOffscreenShot, true)
                     .frame(width: shot.size.width, height: shot.size.height, alignment: .top)
                     .background(tokens.palette.windowBackground)
 
@@ -86,7 +87,7 @@ enum ShotRenderer {
                  view: AnyView(MenuBarRecorderView(model: Fixtures.recorder(denied: [.microphone])))),
             Shot(name: "04-menubar-blocked-disk", page: "菜单栏录制器（出错：磁盘不足）", size: menuBarSize,
                  view: AnyView(MenuBarRecorderView(model: Fixtures.recorderBlockedByDisk()))),
-            Shot(name: "05-recording-indicator", page: "录制中指示", size: menuBarSize,
+            Shot(name: "05-recording-indicator", page: "录制中指示", size: CGSize(width: tokens.metrics.menuBarWidth, height: 300),
                  view: AnyView(MenuBarRecorderView(model: Fixtures.recorderRecording()))),
 
             Shot(name: "06-editor-ready", page: "剪辑台", size: editorSize,

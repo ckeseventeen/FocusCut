@@ -1,62 +1,80 @@
 import SwiftUI
 
-/// 录制中指示（ui.md §1）。
-///
-/// 录制开始后菜单栏图标切到录制态，点开看到时长、暂停和停止。
-/// 已录时长由采集层写入（`RecorderModel.updateRecordedDuration`），骨架阶段是占位值。
+/// 录制状态及暂停、继续、停止操作（自适应卡片，适配 MenuBarExtra 与独立窗口及离屏截图）。
 struct RecordingIndicatorView: View {
 
-    @Environment(\.designTokens) private var tokens
-    @State private var model: RecorderModel
+    let model: RecorderModel
 
     init(model: RecorderModel) {
-        _model = State(initialValue: model)
+        self.model = model
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.m) {
-            Card {
-                VStack(alignment: .leading, spacing: tokens.spacing.xs) {
-                    HStack(spacing: tokens.spacing.xs) {
-                        Circle()
-                            .fill(isRecording ? tokens.palette.recording : tokens.palette.warning)
-                            .frame(width: tokens.spacing.s, height: tokens.spacing.s)
-                        Text(isRecording ? "正在录制" : "已暂停")
-                            .font(.system(size: tokens.type.body, weight: .semibold))
-                            .foregroundStyle(tokens.palette.textPrimary)
-                        Spacer(minLength: 0)
-                        Text(Timecode.string(us: model.recordedDurationUs))
-                            .font(.system(size: tokens.type.headline, design: .monospaced))
-                            .foregroundStyle(tokens.palette.textPrimary)
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            Card(padding: 12) {
+                VStack(spacing: 8) {
+                    Label(statusTitle, systemImage: statusSymbol)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(statusTint)
 
-                    Text("已选 \(model.selectedSources.count) 个源 · \(Timecode.bytes(model.estimatedBytesPerMinute))/分钟")
-                        .font(.system(size: tokens.type.caption))
-                        .foregroundStyle(tokens.palette.textSecondary)
+                    Text(Timecode.string(us: model.recordedDurationUs))
+                        .font(.system(.largeTitle, design: .monospaced))
+                        .monospacedDigit()
+                        .frame(maxWidth: .infinity)
+
+                    Text("\(model.selectedSources.count) 路采集源 · \(Timecode.bytes(model.estimatedBytesPerMinute))/分钟")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
-            HStack(spacing: tokens.spacing.xs) {
+            HStack(spacing: 8) {
                 SecondaryButton(
                     title: isRecording ? "暂停" : "继续",
-                    systemImage: isRecording ? "pause.fill" : "play.fill"
+                    systemImage: isRecording ? "pause.fill" : "play.fill",
+                    fullWidth: true
                 ) {
                     isRecording ? model.pause() : model.resume()
                 }
-                DangerButton(title: "停止", systemImage: "stop.fill") {
+
+                DangerButton(
+                    title: isFinalizing ? "收尾中…" : "停止录制",
+                    systemImage: "stop.fill",
+                    fullWidth: true
+                ) {
                     model.stop()
                 }
             }
+            .disabled(isFinalizing)
+            .opacity(isFinalizing ? 0.55 : 1)
 
-            if model.phase == .finalizing {
-                Text("正在补齐工程信息…")
-                    .font(.system(size: tokens.type.caption))
-                    .foregroundStyle(tokens.palette.textSecondary)
+            if isFinalizing {
+                ProgressView("正在保存工程元数据并封装分片…")
+                    .font(.caption)
             }
+
+            Text("停止 ⌘⇧2 · 缩放打点 ⌥⌘Z")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
-    private var isRecording: Bool {
-        model.phase == .recording
+    private var isFinalizing: Bool { model.phase == .finalizing }
+    private var isRecording: Bool { model.phase == .recording }
+
+    private var statusTitle: String {
+        if isRecording { return "正在多轨录制" }
+        return isFinalizing ? "正在收尾保存" : "录制已暂停"
+    }
+
+    private var statusSymbol: String {
+        if isRecording { return "record.circle.fill" }
+        return isFinalizing ? "arrow.clockwise.circle" : "pause.circle.fill"
+    }
+
+    private var statusTint: Color {
+        if isRecording { return .red }
+        return isFinalizing ? .accentColor : .orange
     }
 }

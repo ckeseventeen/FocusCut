@@ -36,12 +36,15 @@ public enum EDLValidator {
         }
 
         let decoder = JSONDecoder()
-        guard let timeline = try? decoder.decode(Timeline.self, from: data) else {
+        let timeline: Timeline
+        do {
+            timeline = try decoder.decode(Timeline.self, from: data)
+        } catch {
             // 结构层已通过却解码失败，说明 spec 与模型不一致——这是代码 bug，不是数据问题。
             return EDLValidationResult(errors: [EDLValidationError(
                 code: .malformedJSON,
                 path: "$",
-                message: "结构校验通过但无法解码为 Timeline；这是校验器与模型的实现不一致，需要修代码"
+                message: "结构校验通过但无法解码为 Timeline（\(error)）；这是校验器与模型的实现不一致，需要修代码"
             )])
         }
 
@@ -51,6 +54,15 @@ public enum EDLValidator {
     /// 校验已解码的 `Timeline`。
     public static func validate(timeline: Timeline, sourceDurationUs: Int64) -> EDLValidationResult {
         var errors: [EDLValidationError] = []
+
+        if timeline.schemaVersion != AppConstants.schemaVersion {
+            errors.append(EDLValidationError(
+                code: .unsupportedSchemaVersion,
+                path: "$.schemaVersion",
+                message: "schemaVersion=\(timeline.schemaVersion)，本版本只支持 \(AppConstants.schemaVersion)；"
+                    + "需要先写迁移函数才能读这个工程"
+            ))
+        }
 
         checkSegments(timeline.segments, sourceDurationUs: sourceDurationUs, into: &errors)
         checkZooms(
@@ -72,6 +84,13 @@ public enum EDLValidator {
                 startUs: segment.sourceStartUs, endUs: segment.sourceEndUs,
                 sourceDurationUs: sourceDurationUs, path: path, into: &errors
             )
+            if let fadeUs = segment.audioFadeUs, fadeUs < 0 {
+                errors.append(EDLValidationError(
+                    code: .timeOutOfRange,
+                    path: "\(path).audioFadeUs",
+                    message: "audioFadeUs=\(fadeUs) 不能为负数"
+                ))
+            }
         }
 
         // 相邻段之间：升序、不重叠、不留空洞（spec.md §6.3）。
@@ -98,11 +117,12 @@ public enum EDLValidator {
                         + "[\(previous.sourceStartUs), \(previous.sourceEndUs)) 内"
                 ))
             } else if current.sourceStartUs > previous.sourceEndUs {
+                let gapMagnitude = UInt64(bitPattern: current.sourceStartUs &- previous.sourceEndUs)
                 errors.append(EDLValidationError(
                     code: .segmentsHaveGap,
                     path: "\(path).sourceStartUs",
                     message: "本段起点 \(current.sourceStartUs) 与上一段终点 \(previous.sourceEndUs) 之间有 "
-                        + "\(current.sourceStartUs - previous.sourceEndUs) 微秒空洞"
+                        + "\(gapMagnitude) 微秒空洞"
                 ))
             }
         }
@@ -134,16 +154,17 @@ public enum EDLValidator {
                 ))
             }
 
-            // targetPoint 范围。
+            // targetPoint 范围（用 ClosedRange.contains 同时拦截 NaN）。
             let point = zoom.targetPoint
-            if point.x < SchemaLimits.targetPointMin || point.x > SchemaLimits.targetPointMax {
+            let pointRange = SchemaLimits.targetPointMin...SchemaLimits.targetPointMax
+            if !pointRange.contains(point.x) {
                 errors.append(EDLValidationError(
                     code: .targetPointOutOfRange,
                     path: "\(path).targetPoint.x",
                     message: "x=\(point.x) 超出 [\(SchemaLimits.targetPointMin), \(SchemaLimits.targetPointMax)]"
                 ))
             }
-            if point.y < SchemaLimits.targetPointMin || point.y > SchemaLimits.targetPointMax {
+            if !pointRange.contains(point.y) {
                 errors.append(EDLValidationError(
                     code: .targetPointOutOfRange,
                     path: "\(path).targetPoint.y",
@@ -151,8 +172,9 @@ public enum EDLValidator {
                 ))
             }
 
-            // scale 范围。
-            if zoom.scale < SchemaLimits.scaleMin || zoom.scale > SchemaLimits.scaleMax {
+            // scale 范围（用 ClosedRange.contains 同时拦截 NaN）。
+            let scaleRange = SchemaLimits.scaleMin...SchemaLimits.scaleMax
+            if !scaleRange.contains(zoom.scale) {
                 errors.append(EDLValidationError(
                     code: .scaleOutOfRange,
                     path: "\(path).scale",

@@ -49,7 +49,8 @@ enum Commands {
         }
 
         // 合成样本额外打印已知答案，非合成样本没有这个文件。
-        if let expected = try? package.loadExpected() {
+        if FileManager.default.fileExists(atPath: package.expectedJSON.path) {
+            let expected = try package.loadExpected()
             print("  已知答案（合成样本）：轨道数=\(expected.trackCount) "
                 + "切点=\(expected.cutPointsUs.map(String.init).joined(separator: ","))")
         }
@@ -67,10 +68,10 @@ enum Commands {
         try Output.printJSON(result)
 
         if result.isValid {
-            print("校验通过：0 个错误")
+            Output.printStatus("校验通过：0 个错误")
             return 0
         }
-        print("校验失败：\(result.errors.count) 个错误")
+        Output.printStatus("校验失败：\(result.errors.count) 个错误")
         return 1
     }
 
@@ -91,20 +92,21 @@ enum Commands {
 
         // 有 expected.json 时，把实测值和已知答案逐轨对照——验证工具本身也要验证。
         var mismatch = false
-        if let expected = try? package.loadExpected() {
+        if FileManager.default.fileExists(atPath: package.expectedJSON.path) {
+            let expected = try package.loadExpected()
             for measurement in measurements {
                 guard let known = expected.startOffsetsUs[measurement.trackId] else {
-                    print("不一致：expected.json 里没有轨道 \(measurement.trackId) 的已知偏移")
+                    Output.printStatus("不一致：expected.json 里没有轨道 \(measurement.trackId) 的已知偏移")
                     mismatch = true
                     continue
                 }
                 if measurement.declaredOffsetUs != known {
-                    print("不一致：轨道 \(measurement.trackId) 的声明偏移 "
+                    Output.printStatus("不一致：轨道 \(measurement.trackId) 的声明偏移 "
                         + "\(measurement.declaredOffsetUs) 与 expected.json 的 \(known) 不符")
                     mismatch = true
                 }
                 if let measured = measurement.measuredOffsetUs, abs(measured - known) > report.toleranceUs {
-                    print("不一致：轨道 \(measurement.trackId) 的实测偏移 "
+                    Output.printStatus("不一致：轨道 \(measurement.trackId) 的实测偏移 "
                         + "\(measured) 与 expected.json 的 \(known) 相差超过 \(report.toleranceUs) 微秒")
                     mismatch = true
                 }
@@ -112,10 +114,10 @@ enum Commands {
         }
 
         if report.hasFailure || mismatch {
-            print("偏移测量未通过")
+            Output.printStatus("偏移测量未通过")
             return 1
         }
-        print("偏移测量通过：\(measurements.count) 条轨道，容差 \(report.toleranceUs) 微秒")
+        Output.printStatus("偏移测量通过：\(measurements.count) 条轨道，容差 \(report.toleranceUs) 微秒")
         return 0
     }
 
@@ -128,39 +130,24 @@ enum Commands {
 
         guard let mic = project.tracks.first(where: { $0.type == .microphone }) else {
             Output.printError("工程里没有麦克风轨道，无法测量切点")
-            return 2
+            return 1
         }
 
-        // 切点 = 相邻两段之间的边界；只看 keep↔cut 的交界，
-        // 因为 keep↔keep 的交界不是真正的剪切点。
-        let cutPoints = Self.cutPoints(in: timeline)
         let wave = try package.loadWave(for: mic)
-        let report = AudioMeasurement.measureCuts(cutPointsUs: cutPoints, wave: wave)
+        let report = AudioMeasurement.measureSplices(timeline: timeline, wave: wave)
         try Output.printJSON(report)
 
         if report.hasFailure {
-            print("切点测量未通过：有切点超过 \(report.limitDb) dB")
+            Output.printStatus("切点测量未通过：有切点超过 \(report.limitDb) dB")
             return 1
         }
-        print("切点测量通过：\(report.cuts.count) 个切点，上限 \(report.limitDb) dB")
+        Output.printStatus("切点测量通过：\(report.cuts.count) 个拼接点，上限 \(report.limitDb) dB")
         return 0
-    }
-
-    /// 找出真正的剪切点：相邻两段状态不同的边界。
-    static func cutPoints(in timeline: Timeline) -> [Int64] {
-        var points: [Int64] = []
-        let segments = timeline.segments
-        for index in 1..<max(segments.count, 1) where segments.count > 1 {
-            if segments[index].status != segments[index - 1].status {
-                points.append(segments[index].sourceStartUs)
-            }
-        }
-        return points
     }
 
     // MARK: - 工具
 
-    private static func package(from options: CLIOptions) throws -> ProjectPackage {
+    static func package(from options: CLIOptions) throws -> ProjectPackage {
         let path = try options.require("project")
         return ProjectPackage(root: URL(fileURLWithPath: path, isDirectory: true))
     }

@@ -58,13 +58,17 @@ enum Fixtures {
         )
     }
 
-    /// 触发一次会被校验器拒绝的编辑：剪掉含缩放区间的 seg_0001。
+    /// 触发一次会被校验器拒绝的编辑：强行提交将含缩放的 seg_0001 标记为 cut 的非法 EDL。
     ///
     /// 用来截「EDL 校验失败」状态——错误来自真实校验器，不是手写的文案。
     static func editorWithRejectedEdit() -> EditorModel {
         let model = editor()
-        model.select(wordAt: 2, extend: false)
-        model.cutSelection()
+        var invalid = model.timeline
+        if !invalid.segments.isEmpty {
+            invalid.segments[0].status = .cut
+            invalid.segments[0].layout = nil
+        }
+        model.commit(invalid, style: nil)
         return model
     }
 

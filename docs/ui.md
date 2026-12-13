@@ -11,8 +11,9 @@
 | 录制中指示 | 显示录制状态、时长、暂停/停止 | 录制开始后菜单栏图标变为录制态 |
 | 权限提示（就地） | 某项权限未授权时，在对应功能旁提示并给跳转按钮 | 第一次用到该功能时 |
 | 剪辑台 | 左侧逐字稿、中间合成预览、右侧样式、底部时间条 | 菜单栏 → 打开工程，或录制结束后自动进入 |
-| 导出面板 | 选规格、显示进度、失败重试 | 剪辑台右上角"导出" |
-| 工程列表 | 列出最近的工程包，打开或删除 | 菜单栏 → 最近工程 |
+| 导出面板 | 选规格、显示进度、失败重试 | 剪辑台工具栏"导出"（`⇧⌘E`） |
+| 工程库（首页） | 列出最近的工程包，新建录制、导入外部素材、拖放建工程、打开或删除 | 启动默认主窗口，或菜单栏/剪辑台返回工程库 |
+| 设置窗口 | 配置云端大模型 API Key（存系统钥匙串）、接口地址、模型名与工程目录 | 主菜单 FocusCut → 设置…（`⌘,`） |
 
 ## 2. 交互
 
@@ -66,23 +67,21 @@
 
 ## 4. 风格
 
-选定方向：macOS 原生默认风格（W4 的 T-22 会产出 3 个方案，选定后替换本节数值）
+选定方向：纯 macOS 原生 UI（遵循 Apple HIG，自动跟随系统浅色 / 深色外观与用户系统强调色，不再使用自定义深色皮肤或 A/B/C 多套主题切换；令牌定义见 `UI/DesignSystem/DesignTokens.swift`）。
 
-| 设计变量 | 值 |
+| 设计变量 | 值（macOS 原生语义系统） |
 |---|---|
-| 窗口背景 / 卡片 | `#F5F5F7` / `#FFFFFF` |
-| 主文字 / 次要 / 弱 | `#1D1D1F` / `#6E6E73` / `#AEAEB2` |
-| 边框 / 分隔线 | `#D2D2D7` |
-| 强调色（只用 1 个） | `#0A84FF` |
-| 状态色 | 成功 `#30D158`，警告 `#FFD60A`，危险 `#FF453A`，录制中 `#FF375F` |
-| 字体 | 系统字体 `-apple-system` / `SF Pro`；文稿区用 `SF Mono` 等宽显示时间码 |
-| 字号 | 11 / 13 / 15 / 20 / 28px；正文行高 1.5 |
-| 间距 | 4 / 8 / 12 / 16 / 24 / 32px；面板内边距 20px |
+| 窗口 / 画布舞台 / 卡片 / 控件底色 | `NSColor.windowBackgroundColor` / `NSColor.underPageBackgroundColor` / `NSColor.controlBackgroundColor` / `NSColor.textBackgroundColor` |
+| 主文字 / 次要 / 弱 | `.primary` / `.secondary` / `.tertiary` |
+| 分割线与描边 | `NSColor.separatorColor` |
+| 强调色 | `.accentColor`（跟随系统设置） |
+| 状态色 | `.green` / `.orange` / `.red`（macOS 系统语义色） |
+| 字体 | 系统字体 `SF Pro`（`.body` / `.headline` / `.subheadline` / `.caption`）；时间码与数值用 `.monospacedDigit()` / `.monospaced` |
+| 间距 | 4 / 8 / 12 / 16 / 24 / 32px；面板内边距 12–16px |
 | 圆角 | 控件 6px，卡片 10px，浮层 12px |
-| 阴影 | `0 1px 2px rgba(0,0,0,.06), 0 8px 24px rgba(0,0,0,.10)` |
-| 内容最大宽度 | 剪辑台三栏固定：文稿 320px / 预览自适应 / 样式 280px；窗口最小宽度 1120px |
-| 控件 | 用 SwiftUI 系统组件并统一外观；焦点态 2px 强调色描边 |
-| 动效 | 150–200ms 缓动，只用在悬停、勾选、删除线出现、撤销这几处 |
+| 窗口布局 | 剪辑台使用标准 macOS `.toolbar` 统一标题栏工具条 + 可拖拽分栏 `HSplitView`（左逐字稿 300px / 中预览与时间轴自适应 / 右 `Form(.grouped)` 样式检视器 280px）；窗口最小 1120×740px |
+| 控件 | 真机运行时全部使用原生 SwiftUI/AppKit 控件（`.borderedProminent` / `.bordered`、`Toggle(.switch)`、`Slider`、`Picker(.segmented/.menu)`、`ProgressView`、`Form(.grouped)`、`ContentUnavailableView`）；仅在无头 `ImageRenderer` 离线截图时使用轻量静态绘制回退 |
+| 动效 | 系统标准交互与缓动（150ms） |
 
 ## 5. 视觉自检（每张界面任务卡完成前都要过，附截图）
 

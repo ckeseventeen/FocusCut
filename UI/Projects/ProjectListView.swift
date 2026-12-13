@@ -1,78 +1,283 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// 工程列表（ui.md §1）。
-///
-/// 列出最近的工程包，可打开或删除；没有工程时显示空状态。
+/// 原生工程库首页：支持拖拽导入视频/音频/图片、新建录制、打开已有工程包、在访达显示或删除。
 struct ProjectListView: View {
 
     @Environment(\.designTokens) private var tokens
-    @State private var model: ProjectListModel
+    @Environment(\.isOffscreenShot) private var isOffscreenShot
+    @State private var projectToDelete: ProjectSummary?
+    @State private var isDropTargeted = false
+
+    let model: ProjectListModel
 
     init(model: ProjectListModel) {
-        _model = State(initialValue: model)
+        self.model = model
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: tokens.spacing.m) {
-            HStack {
-                Text("最近工程")
-                    .font(.system(size: tokens.type.title, weight: .semibold))
-                    .foregroundStyle(tokens.palette.textPrimary)
-                Spacer(minLength: 0)
-                Text("\(model.projects.count) 个")
-                    .font(.system(size: tokens.type.caption))
-                    .foregroundStyle(tokens.palette.textWeak)
+        VStack(spacing: 0) {
+            if model.isImporting {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(model.importStatusText ?? "正在导入外部素材…")
+                        .font(.callout)
+                    Spacer()
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 10)
+                .background(.quaternary.opacity(0.35))
+                Divider()
             }
 
-            if model.isEmpty {
-                EmptyStateView(
-                    systemImage: "film.stack",
-                    title: "还没有录过内容",
-                    message: "录完一条之后，工程会出现在这里",
-                    actionTitle: "开始第一次录制",
-                    action: {}
-                )
+            if let errorMessage = model.errorMessage {
+                HStack {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                    Spacer()
+                    Button("知道了") { model.clearError() }
+                        .buttonStyle(.bordered)
+                }
+                .padding()
+                Divider()
+            }
+
+            if isOffscreenShot {
+                screenshotContent
+            } else if model.isEmpty {
+                ContentUnavailableView {
+                    Label("开始创建你的第一条成片", systemImage: "film.stack")
+                } description: {
+                    Text("直接把视频 / 音频 / 图片拖到这里，或点击下方按钮新建录制、导入外部素材。")
+                } actions: {
+                    Button("开始录制", systemImage: "record.circle") {
+                        model.onStartFirstRecording?()
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("导入外部素材…", systemImage: "square.and.arrow.down") {
+                        model.onImportMedia?()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("打开已有工程…", systemImage: "folder") {
+                        model.onOpenProjectFromDisk?()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                VStack(spacing: tokens.spacing.xs) {
-                    ForEach(model.projects) { project in
-                        row(project)
+                List {
+                    Section("最近工程（\(model.projects.count)）· 支持拖入外部素材新建工程") {
+                        ForEach(model.projects) { project in
+                            projectRow(project)
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) {
+                                    if project.state == .ready {
+                                        model.open(project)
+                                    } else {
+                                        model.recover(project)
+                                    }
+                                }
+                                .contextMenu {
+                                    Button(project.state == .ready ? "打开" : "恢复并打开") {
+                                        if project.state == .ready {
+                                            model.open(project)
+                                        } else {
+                                            model.recover(project)
+                                        }
+                                    }
+                                    if project.packageURL != nil {
+                                        Button("在访达中显示") {
+                                            model.reveal(project)
+                                        }
+                                    }
+                                    Divider()
+                                    Button("删除工程", role: .destructive) {
+                                        projectToDelete = project
+                                    }
+                                }
+                        }
                     }
                 }
+                .listStyle(.inset)
             }
-
-            Spacer(minLength: 0)
         }
-        .padding(tokens.spacing.panelPadding)
-        .frame(width: tokens.metrics.projectListWidth, alignment: .leading)
-        .background(tokens.palette.windowBackground)
+        .frame(
+            minWidth: tokens.metrics.projectListWidth,
+            minHeight: 380
+        )
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.accentColor, lineWidth: 3)
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .modifier(ProjectDropTargetModifier(
+            isEnabled: !isOffscreenShot,
+            isTargeted: $isDropTargeted,
+            onDropProviders: handleDrop(providers:)
+        ))
+        .navigationTitle("FocusCut 工程库")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("新建录制", systemImage: "record.circle") {
+                    model.onStartFirstRecording?()
+                }
+                Button("导入素材…", systemImage: "square.and.arrow.down") {
+                    model.onImportMedia?()
+                }
+                .buttonStyle(.borderedProminent)
+                Button("打开工程…", systemImage: "folder") {
+                    model.onOpenProjectFromDisk?()
+                }
+            }
+        }
+        .confirmationDialog(
+            "删除工程？",
+            isPresented: Binding(
+                get: { projectToDelete != nil },
+                set: { if !$0 { projectToDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除工程", role: .destructive) {
+                if let projectToDelete {
+                    model.remove(projectToDelete.id)
+                }
+                projectToDelete = nil
+            }
+            Button("取消", role: .cancel) { projectToDelete = nil }
+        } message: {
+            if let projectToDelete {
+                Text("“\(projectToDelete.name)”及其录制素材将从磁盘删除。此操作无法撤销。")
+            }
+        }
     }
 
-    private func row(_ project: ProjectSummary) -> some View {
-        Card {
-            HStack(spacing: tokens.spacing.s) {
-                VStack(alignment: .leading, spacing: tokens.spacing.xxs) {
-                    Text(project.name)
-                        .font(.system(size: tokens.type.body, weight: .semibold))
-                        .foregroundStyle(tokens.palette.textPrimary)
-                    Text("\(Timecode.duration(us: project.durationUs)) · \(project.trackCount) 条轨道 · \(Timecode.readableTimestamp(project.createdAt))")
-                        .font(.system(size: tokens.type.caption))
-                        .foregroundStyle(tokens.palette.textSecondary)
-                        .lineSpacing(tokens.type.bodyLineSpacing)
+    private var screenshotContent: some View {
+        Group {
+            if model.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "film.stack")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("还没有工程").font(.title3.weight(.semibold))
+                    Text("录制内容或导入素材后，工程会显示在这里。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("导入素材", systemImage: "square.and.arrow.down") {
+                        model.onImportMedia?()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("开始录制", systemImage: "record.circle") {
+                        model.onStartFirstRecording?()
+                    }
+                    .buttonStyle(.bordered)
                 }
-                Spacer(minLength: 0)
-                StatusBadge(
-                    text: project.state == .ready ? "可编辑" : "录制中断",
-                    color: project.state == .ready ? tokens.palette.success : tokens.palette.warning
-                )
-                Button {
-                    self.model.remove(project.id)
-                } label: {
-                    Image(systemName: "trash")
-                        .foregroundStyle(tokens.palette.textWeak)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("最近工程（\(model.projects.count)）").font(.headline)
+                    ForEach(model.projects) { project in
+                        projectRow(project)
+                        Divider()
+                    }
                 }
-                .buttonStyle(.plain)
-                .help("删除工程")
+                .padding()
             }
+        }
+    }
+
+    private func projectRow(_ project: ProjectSummary) -> some View {
+        let isReady = project.state == .ready
+
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Label(project.name, systemImage: isReady ? "film" : "exclamationmark.triangle")
+                        .font(.headline)
+                        .lineLimit(1)
+                    if !isReady {
+                        Text("录制中断")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    Label(Timecode.duration(us: project.durationUs), systemImage: "clock")
+                    Label("\(project.trackCount) 轨", systemImage: "rectangle.stack")
+                    Text(Timecode.readableTimestamp(project.createdAt))
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(isReady ? "打开" : "恢复", systemImage: isReady ? "arrow.up.right.square" : "arrow.clockwise") {
+                if isReady {
+                    model.open(project)
+                } else {
+                    model.recover(project)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+
+            Button("删除", systemImage: "trash", role: .destructive) {
+                projectToDelete = project
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        let fileTypeID = UTType.fileURL.identifier
+        let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(fileTypeID) }
+        guard !matching.isEmpty else { return false }
+
+        Task { @MainActor in
+            var dropped: [URL] = []
+            for provider in matching {
+                let url = await withCheckedContinuation { (cont: CheckedContinuation<URL?, Never>) in
+                    provider.loadItem(forTypeIdentifier: fileTypeID, options: nil) { item, _ in
+                        if let data = item as? Data,
+                           let str = String(data: data, encoding: .utf8),
+                           let parsed = URL(string: str) {
+                            cont.resume(returning: parsed)
+                        } else if let parsed = item as? URL {
+                            cont.resume(returning: parsed)
+                        } else {
+                            cont.resume(returning: nil)
+                        }
+                    }
+                }
+                if let url { dropped.append(url) }
+            }
+            if !dropped.isEmpty {
+                model.drop(dropped)
+            }
+        }
+        return true
+    }
+}
+
+private struct ProjectDropTargetModifier: ViewModifier {
+    let isEnabled: Bool
+    @Binding var isTargeted: Bool
+    let onDropProviders: ([NSItemProvider]) -> Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.onDrop(of: [.fileURL], isTargeted: $isTargeted, perform: onDropProviders)
+        } else {
+            content
         }
     }
 }

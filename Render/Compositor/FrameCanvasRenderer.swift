@@ -1,0 +1,287 @@
+import Foundation
+import CoreGraphics
+import CoreImage
+import CoreVideo
+#if canImport(FocusCutCore)
+import FocusCutCore
+#endif
+
+/// 单帧全图层合成渲染器（壁纸 + 留白/圆角/阴影 + 弹簧缩放 + 光标波纹 + iOS 套壳 + 人像 + 快捷键角标）。
+///
+/// 供离线导出（MP4 / GIF）与实时编辑台预览共享，确保「预览与导出像素级一致」。
+public enum FrameCanvasRenderer {
+
+    /// 渲染给定源时间 `sourceUs` 处的合成帧 `CGImage`。
+    public static func renderFrame(
+        sourceUs: Int64,
+        outputSize: CGSize,
+        project: Project,
+        timeline: Timeline,
+        screenImage: CGImage?,
+        iosImage: CGImage? = nil,
+        cameraImage: CGImage? = nil,
+        wallpaperImage: CGImage? = nil,
+        events: [MouseEvent] = [],
+        smoothedCursorSamples: [CursorSample]? = nil,
+        portraitQuality: PortraitSegmenter.Quality = .preview,
+        context: CIContext,
+        backdropCache: FrameBackdropCache? = nil
+    ) -> CGImage? {
+        let width = max(2, Int(outputSize.width.rounded()))
+        let height = max(2, Int(outputSize.height.rounded()))
+        guard let cg = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        drawScene(
+            into: cg,
+            sourceUs: sourceUs,
+            outputSize: CGSize(width: width, height: height),
+            project: project,
+            timeline: timeline,
+            screenImage: screenImage,
+            iosImage: iosImage,
+            cameraImage: cameraImage,
+            wallpaperImage: wallpaperImage,
+            events: events,
+            smoothedCursorSamples: smoothedCursorSamples,
+            portraitQuality: portraitQuality,
+            context: context,
+            backdropCache: backdropCache
+        )
+        return cg.makeImage()
+    }
+
+    /// 零中间拷贝直接将合成帧绘制到 BGRA `CVPixelBuffer`（用于 VideoToolbox 高速导出）。
+    public static func render(
+        into pixelBuffer: CVPixelBuffer,
+        sourceUs: Int64,
+        outputSize: CGSize,
+        project: Project,
+        timeline: Timeline,
+        screenImage: CGImage?,
+        iosImage: CGImage? = nil,
+        cameraImage: CGImage? = nil,
+        wallpaperImage: CGImage? = nil,
+        events: [MouseEvent] = [],
+        smoothedCursorSamples: [CursorSample]? = nil,
+        portraitQuality: PortraitSegmenter.Quality = .exportAccurate,
+        context: CIContext,
+        backdropCache: FrameBackdropCache? = nil
+    ) -> Bool {
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+
+        guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return false }
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+
+        guard let cg = CGContext(
+            data: baseAddress,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: bitmapInfo
+        ) else { return false }
+
+        drawScene(
+            into: cg,
+            sourceUs: sourceUs,
+            outputSize: CGSize(width: width, height: height),
+            project: project,
+            timeline: timeline,
+            screenImage: screenImage,
+            iosImage: iosImage,
+            cameraImage: cameraImage,
+            wallpaperImage: wallpaperImage,
+            events: events,
+            smoothedCursorSamples: smoothedCursorSamples,
+            portraitQuality: portraitQuality,
+            context: context,
+            backdropCache: backdropCache
+        )
+        return true
+    }
+
+    private static func drawScene(
+        into cg: CGContext,
+        sourceUs: Int64,
+        outputSize: CGSize,
+        project: Project,
+        timeline: Timeline,
+        screenImage: CGImage?,
+        iosImage: CGImage?,
+        cameraImage: CGImage?,
+        wallpaperImage: CGImage?,
+        events: [MouseEvent],
+        smoothedCursorSamples: [CursorSample]?,
+        portraitQuality: PortraitSegmenter.Quality,
+        context: CIContext,
+        backdropCache: FrameBackdropCache?
+    ) {
+        cg.translateBy(x: 0, y: outputSize.height)
+        cg.scaleBy(x: 1, y: -1)
+
+        let activeSegment = timeline.segments.first { $0.range.contains(sourceUs) }
+        let layout = activeSegment?.layout ?? .macWithPip
+
+        let heightScale = outputSize.height / CGFloat(max(1, project.canvas.height))
+        let padding = max(0, CGFloat(project.style.paddingPx) * heightScale)
+        let cornerRadius = max(0, CGFloat(project.style.cornerRadiusPx) * heightScale)
+        let zoom = ZoomEvaluator.evaluate(atUs: sourceUs, zooms: timeline.zooms)
+
+        let rawContentRect = CGRect(
+            x: padding,
+            y: padding,
+            width: max(4, outputSize.width - padding * 2),
+            height: max(4, outputSize.height - padding * 2)
+        )
+
+        let primaryImage: CGImage?
+        let contentRect: CGRect
+        if layout == .iosShowcase {
+            primaryImage = iosImage ?? screenImage
+            let iosAspect = primaryImage.map { CGFloat($0.width) / CGFloat(max(1, $0.height)) } ?? (9.0 / 19.5)
+            let h = rawContentRect.height
+            let w = min(rawContentRect.width, h * iosAspect)
+            contentRect = CGRect(x: (outputSize.width - w) * 0.5, y: rawContentRect.minY, width: w, height: h)
+        } else {
+            primaryImage = screenImage
+            if let primaryImage, primaryImage.width > 0, primaryImage.height > 0 {
+                contentRect = aspectFitRect(
+                    imageSize: CGSize(width: primaryImage.width, height: primaryImage.height),
+                    in: rawContentRect
+                )
+            } else {
+                contentRect = rawContentRect
+            }
+        }
+
+        let safeCornerRadius = min(cornerRadius, min(contentRect.width, contentRect.height) * 0.5)
+
+        if let backdrop = backdropCache?.backdrop(
+            size: outputSize,
+            style: project.style,
+            contentRect: contentRect,
+            cornerRadius: safeCornerRadius,
+            wallpaperImage: wallpaperImage
+        ) {
+            FrameCanvasPrimitives.drawCGImageFlipped(backdrop, in: CGRect(origin: .zero, size: outputSize), cg: cg)
+        } else {
+            FrameCanvasPrimitives.drawWallpaper(
+                named: project.style.wallpaper,
+                image: wallpaperImage,
+                in: cg,
+                size: outputSize
+            )
+            FrameCanvasPrimitives.drawShadow(around: contentRect, cornerRadius: safeCornerRadius, in: cg)
+        }
+
+        cg.saveGState()
+        cg.addPath(FrameCanvasPrimitives.clampedRoundedRectPath(contentRect, radius: safeCornerRadius))
+        cg.clip()
+
+        let zoomedRect = applyZoom(zoom, to: contentRect)
+        if let primaryImage {
+            FrameCanvasPrimitives.drawCGImageFlipped(primaryImage, in: zoomedRect, cg: cg)
+        } else {
+            FrameCanvasPrimitives.drawSyntheticCodeScreen(in: zoomedRect, cg: cg, isIOS: layout == .iosShowcase)
+        }
+
+        let cursorState = CursorSmoother.state(
+            atUs: sourceUs,
+            events: events,
+            precomputedSamples: smoothedCursorSamples
+        )
+        if project.style.cursorEnabled, layout == .macWithPip, let cursorState {
+            let cx = zoomedRect.minX + CGFloat(cursorState.x) * zoomedRect.width
+            let cy = zoomedRect.minY + CGFloat(cursorState.y) * zoomedRect.height
+            if project.style.clickEffectEnabled, let progress = cursorState.clickRippleProgress {
+                FrameCanvasPrimitives.drawClickRipple(
+                    at: CGPoint(x: cx, y: cy),
+                    progress: progress,
+                    baseHeight: outputSize.height,
+                    in: cg
+                )
+            }
+            FrameCanvasPrimitives.drawCursorArrow(at: CGPoint(x: cx, y: cy), baseHeight: outputSize.height, in: cg)
+        }
+        cg.restoreGState()
+
+        if layout == .iosShowcase && project.style.iosBezelEnabled {
+            FrameCanvasPrimitives.drawIOSBezel(around: contentRect, cornerRadius: cornerRadius, in: cg)
+        }
+
+        if layout == .macWithPip && project.style.portraitMode != "off" && project.tracks.contains(where: { $0.type == .camera }) {
+            let portraitSide = max(24, Int((outputSize.height * 0.22).rounded()))
+            let margin = outputSize.height * 0.055
+            let portraitRect = CGRect(
+                x: outputSize.width - CGFloat(portraitSide) - margin,
+                y: outputSize.height - CGFloat(portraitSide) - margin,
+                width: CGFloat(portraitSide),
+                height: CGFloat(portraitSide)
+            )
+            if let cameraImage,
+               let portraitCG = PortraitSegmenter.renderPortrait(
+                cameraImage: cameraImage,
+                mode: project.style.portraitMode,
+                quality: portraitQuality,
+                sidePx: portraitSide,
+                context: context
+               ) {
+                FrameCanvasPrimitives.drawCGImageFlipped(portraitCG, in: portraitRect, cg: cg)
+            } else {
+                FrameCanvasPrimitives.drawPlaceholderPortrait(in: portraitRect, cg: cg)
+            }
+        }
+
+        if project.style.keystrokeOverlayEnabled, let combo = cursorState?.activeKeystroke {
+            FrameCanvasPrimitives.drawKeystrokePill(combo: combo, canvasSize: outputSize, in: cg)
+        }
+    }
+
+    private static func aspectFitRect(imageSize: CGSize, in bounds: CGRect) -> CGRect {
+        let imgAspect = imageSize.width / max(1, imageSize.height)
+        let boxAspect = bounds.width / max(1, bounds.height)
+        guard abs(imgAspect - boxAspect) > 0.01 else { return bounds }
+        let fitW: CGFloat
+        let fitH: CGFloat
+        if imgAspect > boxAspect {
+            fitW = bounds.width
+            fitH = fitW / imgAspect
+        } else {
+            fitH = bounds.height
+            fitW = fitH * imgAspect
+        }
+        return CGRect(
+            x: bounds.midX - fitW * 0.5,
+            y: bounds.midY - fitH * 0.5,
+            width: fitW,
+            height: fitH
+        )
+    }
+
+    private static func applyZoom(_ zoom: EvaluatedZoom, to rect: CGRect) -> CGRect {
+        let s = CGFloat(max(1.0, zoom.scale))
+        let anchorX = rect.minX + CGFloat(zoom.target.x) * rect.width
+        let anchorY = rect.minY + CGFloat(zoom.target.y) * rect.height
+        return CGRect(
+            x: anchorX - (anchorX - rect.minX) * s,
+            y: anchorY - (anchorY - rect.minY) * s,
+            width: rect.width * s,
+            height: rect.height * s
+        )
+    }
+}
