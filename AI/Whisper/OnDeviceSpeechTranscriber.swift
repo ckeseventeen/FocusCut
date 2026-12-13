@@ -23,7 +23,11 @@ public struct OnDeviceSpeechTranscriber: AudioTranscriber {
         guard hasSpeechUsageDescription else {
             return .denied
         }
-        return await withCheckedContinuation { cont in
+        return await requestSpeechAuthorizationDetached()
+    }
+
+    nonisolated private static func requestSpeechAuthorizationDetached() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { cont in
             SFSpeechRecognizer.requestAuthorization { status in
                 cont.resume(returning: status)
             }
@@ -63,11 +67,12 @@ public struct OnDeviceSpeechTranscriber: AudioTranscriber {
             throw TranscriptionError.notAuthorized
         }
 
+        let resolvedLanguage = Self.resolvedLocaleIdentifier(for: language)
         let runner = SpeechRecognitionRunner()
         let words = try await withTaskCancellationHandler {
             try await runner.run(
                 url: wavURL,
-                language: language,
+                language: resolvedLanguage,
                 startOffsetUs: startOffsetUs,
                 maxDurationUs: maxDurationUs,
                 totalUs: totalUs,
@@ -80,11 +85,19 @@ public struct OnDeviceSpeechTranscriber: AudioTranscriber {
 
         return Transcript(
             schemaVersion: AppConstants.schemaVersion,
-            language: language.split(separator: "-").first.map(String.init) ?? language,
+            language: resolvedLanguage.split(separator: "-").first.map(String.init) ?? resolvedLanguage,
             model: "apple_speech_on_device",
             words: words,
             silences: silences
         )
+    }
+
+    static func resolvedLocaleIdentifier(for language: String) -> String {
+        let trimmed = language.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "auto" else {
+            return Locale.preferredLanguages.first ?? Locale.current.identifier
+        }
+        return trimmed
     }
 
     static func shiftAndClamp(
@@ -99,6 +112,78 @@ public struct OnDeviceSpeechTranscriber: AudioTranscriber {
             guard start < end else { return nil }
             return Silence(startUs: start, endUs: end)
         }
+    }
+}
+
+/// 独立于 actor 隔离域之外的 `Speech` 回调桥接层。
+///
+/// `SFSpeechRecognizer` 会在主线程触发 ObjC `resultHandler` 闭包；若该闭包定义在 `actor` 方法内，
+/// Swift 6 会插入 `swift_task_checkIsolated` 断言导致主线程触发 `SIGABRT`。
+enum SpeechRecognitionCallbackBridge {
+
+    nonisolated static func makeResultHandler(
+        startOffsetUs: Int64,
+        maxDurationUs: Int64,
+        totalUs: Int64,
+        onProgress: (@Sendable (Int64, Int64) -> Void)?,
+        onComplete: @escaping @Sendable (Result<[Word], Error>) -> Void
+    ) -> @Sendable (SFSpeechRecognitionResult?, Error?) -> Void {
+        return { result, error in
+            if let error {
+                let message = error.localizedDescription
+                onComplete(.failure(TranscriptionError.engineFailed(message)))
+                return
+            }
+            guard let result else {
+                onComplete(.success([]))
+                return
+            }
+
+            let segments = result.bestTranscription.segments
+            if let last = segments.last,
+               last.timestamp.isFinite,
+               last.duration.isFinite {
+                let progressUs = Int64(((last.timestamp + last.duration) * 1_000_000.0).rounded())
+                onProgress?(min(totalUs, max(0, progressUs)), totalUs)
+            }
+
+            if result.isFinal {
+                let words: [Word] = segments.compactMap { seg in
+                    guard seg.timestamp.isFinite, seg.duration.isFinite, maxDurationUs > 0 else { return nil }
+                    let rawStart = Int64((seg.timestamp * 1_000_000.0).rounded()) + startOffsetUs
+                    let durUs = max(10_000, Int64((seg.duration * 1_000_000.0).rounded()))
+                    guard rawStart < maxDurationUs else { return nil }
+                    let clampedStart = max(0, rawStart)
+                    let clampedEnd = min(maxDurationUs, clampedStart + durUs)
+                    guard clampedStart < clampedEnd else { return nil }
+                    return Word(
+                        text: seg.substring,
+                        startUs: clampedStart,
+                        endUs: clampedEnd,
+                        confidence: Double(seg.confidence)
+                    )
+                }
+                onComplete(.success(words))
+            }
+        }
+    }
+
+    nonisolated static func startRecognitionTask(
+        url: URL,
+        language: String,
+        handler: @escaping @Sendable (SFSpeechRecognitionResult?, Error?) -> Void
+    ) throws -> SFSpeechRecognitionTask {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)),
+              recognizer.isAvailable,
+              recognizer.supportsOnDeviceRecognition else {
+            throw TranscriptionError.onDeviceUnavailable
+        }
+
+        let request = SFSpeechURLRecognitionRequest(url: url)
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.addsPunctuation = false
+        return recognizer.recognitionTask(with: request, resultHandler: handler)
     }
 }
 
@@ -119,16 +204,15 @@ private actor SpeechRecognitionRunner {
         if isCancelled || Task.isCancelled {
             throw CancellationError()
         }
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)),
-              recognizer.isAvailable,
-              recognizer.supportsOnDeviceRecognition else {
-            throw TranscriptionError.onDeviceUnavailable
-        }
 
-        let request = SFSpeechURLRecognitionRequest(url: url)
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
-        request.addsPunctuation = false
+        let handler = SpeechRecognitionCallbackBridge.makeResultHandler(
+            startOffsetUs: startOffsetUs,
+            maxDurationUs: maxDurationUs,
+            totalUs: totalUs,
+            onProgress: onProgress
+        ) { [self] result in
+            Task { await self.complete(with: result) }
+        }
 
         return try await withCheckedThrowingContinuation { cont in
             if isCancelled {
@@ -136,45 +220,18 @@ private actor SpeechRecognitionRunner {
                 return
             }
             self.continuation = cont
-            let task = recognizer.recognitionTask(with: request) { result, error in
-                if let error {
-                    let message = error.localizedDescription
-                    Task { self.complete(with: .failure(TranscriptionError.engineFailed(message))) }
-                    return
-                }
-                guard let result else {
-                    Task { self.complete(with: .success([])) }
-                    return
-                }
-
-                let segments = result.bestTranscription.segments
-                if let last = segments.last,
-                   last.timestamp.isFinite,
-                   last.duration.isFinite {
-                    let progressUs = Int64(((last.timestamp + last.duration) * 1_000_000.0).rounded())
-                    onProgress?(min(totalUs, max(0, progressUs)), totalUs)
-                }
-
-                if result.isFinal {
-                    let words: [Word] = segments.compactMap { seg in
-                        guard seg.timestamp.isFinite, seg.duration.isFinite, maxDurationUs > 0 else { return nil }
-                        let rawStart = Int64((seg.timestamp * 1_000_000.0).rounded()) + startOffsetUs
-                        let durUs = max(10_000, Int64((seg.duration * 1_000_000.0).rounded()))
-                        guard rawStart < maxDurationUs else { return nil }
-                        let clampedStart = max(0, rawStart)
-                        let clampedEnd = min(maxDurationUs, clampedStart + durUs)
-                        guard clampedStart < clampedEnd else { return nil }
-                        return Word(
-                            text: seg.substring,
-                            startUs: clampedStart,
-                            endUs: clampedEnd,
-                            confidence: Double(seg.confidence)
-                        )
-                    }
-                    Task { self.complete(with: .success(words)) }
-                }
+            do {
+                let task = try SpeechRecognitionCallbackBridge.startRecognitionTask(
+                    url: url,
+                    language: language,
+                    handler: handler
+                )
+                self.activeTask = task
+            } catch {
+                self.continuation = nil
+                self.isFinished = true
+                cont.resume(throwing: error)
             }
-            self.activeTask = task
         }
     }
 
@@ -189,7 +246,7 @@ private actor SpeechRecognitionRunner {
         }
     }
 
-    private func complete(with result: Result<[Word], Error>) {
+    func complete(with result: Result<[Word], Error>) {
         guard !isFinished else { return }
         isFinished = true
         activeTask = nil

@@ -1,85 +1,14 @@
 import Foundation
+import CoreGraphics
 
-/// 菜单栏与独立录制窗口共享的录制器状态机（多设备选择、画质/预估时长、软磁盘放行与权限状态）。
+/// 菜单栏与独立录制控制台共享的录制器状态机（多设备选择、画质/内录/预检、实时组合预览与悬浮小窗）。
 @MainActor
 @Observable
 final class RecorderModel {
 
-    enum Phase: Equatable {
-        case idle
-        case preflight
-        case blocked(BlockReason)
-        case recording
-        case paused
-        case finalizing
-
-        var isRecordingOrPaused: Bool { self == .recording || self == .paused }
-        var isActiveSession: Bool { self == .recording || self == .paused || self == .finalizing }
-    }
-
-    enum BlockReason: Equatable {
-        case diskInsufficient(requiredBytes: Int64, availableBytes: Int64)
-        case permissionDenied(PermissionKind)
-        case noSourceSelected
-        case message(String)
-    }
-
-    struct Source: Identifiable, Equatable {
-        enum Kind: String, CaseIterable, Equatable {
-            case macScreen, iosScreen, camera, microphone
-
-            var title: String {
-                switch self {
-                case .macScreen: return "Mac 屏幕"
-                case .iosScreen: return "iPhone / iPad 屏幕"
-                case .camera: return "摄像头"
-                case .microphone: return "麦克风"
-                }
-            }
-
-            var systemImage: String {
-                switch self {
-                case .macScreen: return "display"
-                case .iosScreen: return "ipad"
-                case .camera: return "video"
-                case .microphone: return "mic"
-                }
-            }
-
-            var isPictureSource: Bool { self == .macScreen || self == .iosScreen }
-
-            var requiredPermission: PermissionKind {
-                switch self {
-                case .macScreen, .iosScreen: return .screenRecording
-                case .camera: return .camera
-                case .microphone: return .microphone
-                }
-            }
-        }
-
-        enum Availability: Equatable {
-            case available
-            case occupied(String)
-            case unavailable(String)
-        }
-
-        let id: String
-        let kind: Kind
-        let device: String?
-        var isSelected: Bool
-        let availability: Availability
-
-        var isSelectable: Bool { availability == .available }
-        var subtitle: String { device ?? kind.title }
-
-        var unavailableReason: String? {
-            switch availability {
-            case .available: return nil
-            case .occupied(let by): return "正被 \(by) 占用"
-            case .unavailable(let why): return why
-            }
-        }
-    }
+    typealias Phase = RecorderPhase
+    typealias BlockReason = RecorderBlockReason
+    typealias Source = RecorderSource
 
     private(set) var phase: Phase = .idle
     private(set) var sources: [Source]
@@ -104,9 +33,34 @@ final class RecorderModel {
 
     var recordingQuality: RecordingQuality = .uhd4k60
     var preflightDurationMinutes: Int = AppConstants.defaultPreflightDurationMinutes
+    var captureSystemAudio: Bool = false
     var projectNameDraft: String = ""
     var autoTranscribeAfterRecording: Bool = true
     private(set) var bypassDiskSoftWarning: Bool = false
+
+    // 录前 + 录中实时组合预览与人像预设
+    var liveScreenPreviewImage: CGImage?
+    var liveCameraPreviewImage: CGImage?
+    var previewWallpaper: String = "gradient_midnight"
+    var previewPortraitMode: String = "blur_background"
+    var previewPortraitShape: String = "circle"
+    var previewPortraitCorner: String = "bottom_right"
+    var previewPortraitScale: Double = AppConstants.portraitDefaultScale
+    var previewPortraitMirrored: Bool = false
+    var showFloatingPreviewHUD: Bool = true {
+        didSet {
+            if showFloatingPreviewHUD != oldValue {
+                onFloatingHUDNeedsSync?()
+            }
+        }
+    }
+    var floatingPreviewMode: FloatingPreviewMode = .composite {
+        didSet {
+            if floatingPreviewMode != oldValue {
+                onFloatingHUDNeedsSync?()
+            }
+        }
+    }
 
     var onStartRecording: (() -> Void)?
     var onPauseRecording: (() -> Void)?
@@ -115,6 +69,9 @@ final class RecorderModel {
     var onRequestPermission: ((PermissionKind) -> Void)?
     var onRefreshPermissions: (() -> Void)?
     var onResolvePermissionsThenStart: (([PermissionKind]) -> Void)?
+    var onLivePreviewNeedsRefresh: (() -> Void)?
+    var onFloatingHUDNeedsSync: (() -> Void)?
+    var onOpenFloatingHUDRequested: (() -> Void)?
 
     var estimatedBytesPerMinute: Int64 {
         SkeletonPlaceholders.estimatedBytesPerMinute(selectedKinds: Set(selectedSources.map(\.kind)))
@@ -166,16 +123,19 @@ final class RecorderModel {
                 onRequestPermission?(perm)
             }
         }
+        onLivePreviewNeedsRefresh?()
     }
 
     func toggleExcludedWindow(_ windowID: UInt32) {
         if excludedWindowIDs.contains(windowID) { excludedWindowIDs.remove(windowID) }
         else { excludedWindowIDs.insert(windowID) }
+        onLivePreviewNeedsRefresh?()
     }
 
     func selectCaptureWindow(id: UInt32?, title: String?) {
         selectedWindowID = id
         selectedWindowTitle = title
+        onLivePreviewNeedsRefresh?()
     }
 
     func deviceChoices(for kind: Source.Kind) -> [DeviceChoice] {
@@ -204,11 +164,13 @@ final class RecorderModel {
         case .camera: selectedCameraID = id
         case .microphone: selectedMicrophoneID = id
         }
-        guard let name else { return }
-        sources = sources.map { src in
-            guard src.kind == kind else { return src }
-            return Source(id: src.id, kind: src.kind, device: name, isSelected: src.isSelected, availability: src.availability)
+        if let name {
+            sources = sources.map { src in
+                guard src.kind == kind else { return src }
+                return Source(id: src.id, kind: src.kind, device: name, isSelected: src.isSelected, availability: src.availability)
+            }
         }
+        onLivePreviewNeedsRefresh?()
     }
 
     func start() {
@@ -266,6 +228,7 @@ final class RecorderModel {
         guard phase == .preflight else { return }
         recordedDurationUs = 0
         phase = .recording
+        onFloatingHUDNeedsSync?()
     }
 
     func syncDeviceCatalog(
@@ -335,6 +298,7 @@ final class RecorderModel {
         guard phase == .preflight else { return }
         bypassDiskSoftWarning = false
         phase = .blocked(reason)
+        onFloatingHUDNeedsSync?()
     }
 
     func pause() {
@@ -360,11 +324,13 @@ final class RecorderModel {
         bypassDiskSoftWarning = false
         phase = .idle
         recordedDurationUs = 0
+        onFloatingHUDNeedsSync?()
     }
 
     func failWithMessage(_ message: String) {
         bypassDiskSoftWarning = false
         phase = .blocked(.message(message))
+        onFloatingHUDNeedsSync?()
     }
 
     func updateRecordedDuration(_ us: Int64) {

@@ -234,26 +234,37 @@ public enum FrameCanvasRenderer {
                 max(project.style.portraitScale, AppConstants.portraitMinScale),
                 AppConstants.portraitMaxScale
             )
-            let portraitSide = max(24, Int((outputSize.height * clampedScale).rounded()))
+            let portraitHeight = max(24, (outputSize.height * clampedScale).rounded())
+            let isCircle = project.style.portraitShape == "circle"
+            let portraitWidth = isCircle ? portraitHeight : min(outputSize.width * 0.85, (portraitHeight * 4.0 / 3.0).rounded())
             let margin = outputSize.height * 0.055
-            let portraitRect = portraitRect(
+            let pRect = portraitRect(
                 corner: project.style.portraitCorner,
-                side: CGFloat(portraitSide),
+                size: CGSize(width: portraitWidth, height: portraitHeight),
                 margin: margin,
                 outputSize: outputSize
+            )
+            cg.saveGState()
+            cg.setShadow(
+                offset: CGSize(width: 0, height: -outputSize.height * 0.01),
+                blur: outputSize.height * 0.028,
+                color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.42)
             )
             if let cameraImage,
                let portraitCG = PortraitSegmenter.renderPortrait(
                 cameraImage: cameraImage,
                 mode: project.style.portraitMode,
+                shape: project.style.portraitShape,
+                mirrored: project.style.portraitMirrored,
                 quality: portraitQuality,
-                sidePx: portraitSide,
+                targetSize: pRect.size,
                 context: context
                ) {
-                FrameCanvasPrimitives.drawCGImageFlipped(portraitCG, in: portraitRect, cg: cg)
+                FrameCanvasPrimitives.drawCGImageFlipped(portraitCG, in: pRect, cg: cg)
             } else {
-                FrameCanvasPrimitives.drawPlaceholderPortrait(in: portraitRect, cg: cg)
+                FrameCanvasPrimitives.drawPlaceholderPortrait(in: pRect, cg: cg)
             }
+            cg.restoreGState()
         }
 
         if project.style.keystrokeOverlayEnabled, let combo = cursorState?.activeKeystroke {
@@ -263,21 +274,26 @@ public enum FrameCanvasRenderer {
 
     private static func portraitRect(
         corner: String,
-        side: CGFloat,
+        size: CGSize,
         margin: CGFloat,
         outputSize: CGSize
     ) -> CGRect {
-        let rightX = max(margin, outputSize.width - side - margin)
-        let bottomY = max(margin, outputSize.height - side - margin)
+        let rightX = max(margin, outputSize.width - size.width - margin)
+        let centerY = max(margin, (outputSize.height - size.height) * 0.5)
+        let bottomY = max(margin, outputSize.height - size.height - margin)
         switch corner {
-        case "bottom_left":
-            return CGRect(x: margin, y: bottomY, width: side, height: side)
-        case "top_right":
-            return CGRect(x: rightX, y: margin, width: side, height: side)
         case "top_left":
-            return CGRect(x: margin, y: margin, width: side, height: side)
+            return CGRect(x: margin, y: margin, width: size.width, height: size.height)
+        case "top_right":
+            return CGRect(x: rightX, y: margin, width: size.width, height: size.height)
+        case "center_left":
+            return CGRect(x: margin, y: centerY, width: size.width, height: size.height)
+        case "center_right":
+            return CGRect(x: rightX, y: centerY, width: size.width, height: size.height)
+        case "bottom_left":
+            return CGRect(x: margin, y: bottomY, width: size.width, height: size.height)
         default:
-            return CGRect(x: rightX, y: bottomY, width: side, height: side)
+            return CGRect(x: rightX, y: bottomY, width: size.width, height: size.height)
         }
     }
 

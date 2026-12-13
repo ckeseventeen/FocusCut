@@ -113,9 +113,9 @@ public enum AppConstants {
     public static let minimumRecordingDiskBytes: Int64 = 500_000_000
 
     /// 画中画人像比例下限 / 默认 / 上限（相对输出画布高度）。
-    public static let portraitMinScale: Double = 0.12
-    public static let portraitDefaultScale: Double = 0.22
-    public static let portraitMaxScale: Double = 0.38
+    public static let portraitMinScale: Double = 0.15
+    public static let portraitDefaultScale: Double = 0.28
+    public static let portraitMaxScale: Double = 0.60
 
     /// 各采集轨估算写入速率（字节 / 分钟）。
     public static let macScreenBytesPerMinute: Int64 = 900_000_000

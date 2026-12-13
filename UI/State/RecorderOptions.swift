@@ -30,3 +30,94 @@ enum RecordingQuality: String, CaseIterable, Identifiable, Equatable, Sendable {
         }
     }
 }
+
+/// 录制期间悬浮预览小窗的显示模式（完整组合 vs 仅人像）。
+enum FloatingPreviewMode: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case composite = "composite"
+    case portraitOnly = "portrait_only"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .composite: return "完整组合"
+        case .portraitOnly: return "仅人像"
+        }
+    }
+}
+
+enum RecorderPhase: Equatable {
+    case idle
+    case preflight
+    case blocked(RecorderBlockReason)
+    case recording
+    case paused
+    case finalizing
+
+    var isRecordingOrPaused: Bool { self == .recording || self == .paused }
+    var isActiveSession: Bool { self == .recording || self == .paused || self == .finalizing }
+}
+
+enum RecorderBlockReason: Equatable {
+    case diskInsufficient(requiredBytes: Int64, availableBytes: Int64)
+    case permissionDenied(PermissionKind)
+    case noSourceSelected
+    case message(String)
+}
+
+struct RecorderSource: Identifiable, Equatable {
+    enum Kind: String, CaseIterable, Equatable {
+        case macScreen, iosScreen, camera, microphone
+
+        var title: String {
+            switch self {
+            case .macScreen: return "Mac 屏幕"
+            case .iosScreen: return "iPhone / iPad 屏幕"
+            case .camera: return "摄像头"
+            case .microphone: return "麦克风"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .macScreen: return "display"
+            case .iosScreen: return "ipad"
+            case .camera: return "video"
+            case .microphone: return "mic"
+            }
+        }
+
+        var isPictureSource: Bool { self == .macScreen || self == .iosScreen }
+
+        var requiredPermission: PermissionKind {
+            switch self {
+            case .macScreen, .iosScreen: return .screenRecording
+            case .camera: return .camera
+            case .microphone: return .microphone
+            }
+        }
+    }
+
+    enum Availability: Equatable {
+        case available
+        case occupied(String)
+        case unavailable(String)
+    }
+
+    let id: String
+    let kind: Kind
+    let device: String?
+    var isSelected: Bool
+    let availability: Availability
+
+    var isSelectable: Bool { availability == .available }
+    var subtitle: String { device ?? kind.title }
+
+    var unavailableReason: String? {
+        switch availability {
+        case .available: return nil
+        case .occupied(let by): return "正被 \(by) 占用"
+        case .unavailable(let why): return why
+        }
+    }
+}

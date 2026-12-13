@@ -52,7 +52,12 @@ public actor CameraCaptureSource {
         }
     }
 
-    public func start(deviceID: String?, outputURL: URL, fps: Int) throws {
+    public func start(
+        deviceID: String?,
+        outputURL: URL,
+        fps: Int,
+        onPreviewFrame: (@Sendable (CGImage) -> Void)? = nil
+    ) throws {
         guard session == nil else { throw CaptureError.alreadyRunning }
         let device: AVCaptureDevice?
         if let deviceID {
@@ -85,7 +90,8 @@ public actor CameraCaptureSource {
             outputURL: outputURL,
             fps: min(fps, 30),
             timing: timing,
-            queue: queue
+            queue: queue,
+            onPreviewFrame: onPreviewFrame
         )
 
         let output = AVCaptureVideoDataOutput()
@@ -143,12 +149,21 @@ private final class CameraDelegate: NSObject, AVCaptureVideoDataOutputSampleBuff
     private let queue: DispatchQueue
     private var writer: FragmentedMovieWriter?
     private var initError: Error?
+    private let previewDownscaler = PreviewFrameDownscaler(minIntervalUs: 66_000, maxWidth: 360)
+    private let onPreviewFrame: (@Sendable (CGImage) -> Void)?
 
-    init(outputURL: URL, fps: Int, timing: TrackTimingController, queue: DispatchQueue) {
+    init(
+        outputURL: URL,
+        fps: Int,
+        timing: TrackTimingController,
+        queue: DispatchQueue,
+        onPreviewFrame: (@Sendable (CGImage) -> Void)?
+    ) {
         self.outputURL = outputURL
         self.fps = fps
         self.timing = timing
         self.queue = queue
+        self.onPreviewFrame = onPreviewFrame
     }
 
     func captureOutput(
@@ -176,6 +191,9 @@ private final class CameraDelegate: NSObject, AVCaptureVideoDataOutputSampleBuff
             }
         }
         writer?.appendVideo(sampleBuffer)
+        if let onPreviewFrame, let image = previewDownscaler.makeImage(from: pb) {
+            onPreviewFrame(image)
+        }
     }
 
     func finish(completion: @escaping @Sendable () -> Void) {

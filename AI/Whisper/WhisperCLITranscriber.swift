@@ -172,48 +172,69 @@ public struct WhisperCLITranscriber: AudioTranscriber {
 }
 
 private actor WhisperSubprocessRunner {
-    private var process: Process?
+    private var runningPID: Int32?
     private var isCancelled = false
 
     func run(executableURL: URL, arguments: [String]) async throws -> (Int32, String) {
         if isCancelled || Task.isCancelled {
             throw CancellationError()
         }
-        let proc = Process()
-        proc.executableURL = executableURL
-        proc.arguments = arguments
-        // 重定向 stdout 到 /dev/null，避免污染 focuscut-cli 的纯 JSON 标准输出。
-        proc.standardOutput = FileHandle.nullDevice
-        let errPipe = Pipe()
-        proc.standardError = errPipe
-
-        self.process = proc
-
-        let exitCode: Int32 = try await withCheckedThrowingContinuation { cont in
-            proc.terminationHandler = { finishedProc in
-                cont.resume(returning: finishedProc.terminationStatus)
+        let (exitCode, errText) = try await Self.executeDetached(
+            executableURL: executableURL,
+            arguments: arguments,
+            onStarted: { [self] pid in
+                Task { await self.registerPID(pid) }
             }
-            do {
-                try proc.run()
-            } catch {
-                proc.terminationHandler = nil
-                cont.resume(throwing: error)
-            }
-        }
-        self.process = nil
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        )
+        runningPID = nil
         if isCancelled || Task.isCancelled {
             throw CancellationError()
         }
-        let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return (exitCode, errText)
     }
 
     func terminate() {
         isCancelled = true
-        if let proc = process, proc.isRunning {
-            proc.terminate()
+        if let pid = runningPID, pid > 0 {
+            _ = Darwin.kill(pid, SIGTERM)
         }
+    }
+
+    private func registerPID(_ pid: Int32) {
+        if isCancelled {
+            _ = Darwin.kill(pid, SIGTERM)
+        } else {
+            runningPID = pid
+        }
+    }
+
+    nonisolated private static func executeDetached(
+        executableURL: URL,
+        arguments: [String],
+        onStarted: @escaping @Sendable (Int32) -> Void
+    ) async throws -> (Int32, String) {
+        let errPipe = Pipe()
+        let exitCode: Int32 = try await withCheckedThrowingContinuation { cont in
+            let proc = Process()
+            proc.executableURL = executableURL
+            proc.arguments = arguments
+            // 重定向 stdout 到 /dev/null，避免污染 focuscut-cli 的纯 JSON 标准输出。
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = errPipe
+            proc.terminationHandler = { finishedProc in
+                cont.resume(returning: finishedProc.terminationStatus)
+            }
+            do {
+                try proc.run()
+                onStarted(proc.processIdentifier)
+            } catch {
+                proc.terminationHandler = nil
+                cont.resume(throwing: error)
+            }
+        }
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (exitCode, errText)
     }
 }
 

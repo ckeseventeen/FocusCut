@@ -93,7 +93,7 @@ struct AudioAndWaveformTests {
         #expect(secondHalfAvg < 0.05)
     }
 
-    @Test("Style 支持新版人像位置/比例与双轨混音字段往返且兼容旧 JSON")
+    @Test("Style 支持新版人像位置/比例/形状/镜像与双轨混音字段往返且兼容旧 JSON")
     func styleExtendedFieldsRoundTripAndDecodeLegacyDefaults() throws {
         let custom = Style(
             wallpaper: "gradient_warm",
@@ -104,8 +104,10 @@ struct AudioAndWaveformTests {
             cursorEnabled: false,
             clickEffectEnabled: true,
             keystrokeOverlayEnabled: true,
-            portraitCorner: "top_left",
-            portraitScale: 0.34,
+            portraitCorner: "center_left",
+            portraitScale: 0.45,
+            portraitShape: "rounded_rect",
+            portraitMirrored: true,
             micVolume: 1.25,
             systemAudioVolume: 0.45,
             micMuted: false,
@@ -130,6 +132,8 @@ struct AudioAndWaveformTests {
         let legacyDecoded = try JSONDecoder().decode(Style.self, from: legacyEightFieldJSON)
         #expect(legacyDecoded.portraitCorner == "bottom_right")
         #expect(legacyDecoded.portraitScale == AppConstants.portraitDefaultScale)
+        #expect(legacyDecoded.portraitShape == "circle")
+        #expect(legacyDecoded.portraitMirrored == false)
         #expect(legacyDecoded.micVolume == 1.0)
         #expect(legacyDecoded.systemAudioVolume == 1.0)
         #expect(legacyDecoded.micMuted == false)

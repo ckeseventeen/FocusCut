@@ -48,7 +48,7 @@ enum PortraitModeOption: String, CaseIterable, Identifiable, Equatable {
     var title: String {
         switch self {
         case .blurBackground: return "虚化背景"
-        case .circle: return "圆形"
+        case .circle: return "原始画面"
         case .off: return "关闭"
         }
     }
@@ -56,7 +56,7 @@ enum PortraitModeOption: String, CaseIterable, Identifiable, Equatable {
     var shortTitle: String {
         switch self {
         case .blurBackground: return "虚化"
-        case .circle: return "圆形"
+        case .circle: return "原始"
         case .off: return "关闭"
         }
     }
@@ -64,7 +64,7 @@ enum PortraitModeOption: String, CaseIterable, Identifiable, Equatable {
     var systemImage: String {
         switch self {
         case .blurBackground: return "person.crop.circle.dashed"
-        case .circle: return "person.crop.circle"
+        case .circle: return "person.crop.rectangle"
         case .off: return "eye.slash"
         }
     }
@@ -74,30 +74,65 @@ enum PortraitModeOption: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// 画中画人像四角位置选项。
-enum PortraitCornerOption: String, CaseIterable, Identifiable {
-    case bottomRight = "bottom_right"
-    case bottomLeft = "bottom_left"
-    case topRight = "top_right"
-    case topLeft = "top_left"
+/// 画中画人像外形样式（圆形 / 圆角矩形 / 直角矩形）。
+enum PortraitShapeOption: String, CaseIterable, Identifiable {
+    case circle = "circle"
+    case roundedRect = "rounded_rect"
+    case rectangle = "rectangle"
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .bottomRight: return "右下"
-        case .bottomLeft: return "左下"
-        case .topRight: return "右上"
+        case .circle: return "圆形"
+        case .roundedRect: return "圆角"
+        case .rectangle: return "矩形"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .circle: return "circle"
+        case .roundedRect: return "roundedrectangle"
+        case .rectangle: return "rectangle"
+        }
+    }
+
+    static func displayTitle(for value: String) -> String {
+        PortraitShapeOption(rawValue: value)?.title ?? "圆形"
+    }
+}
+
+/// 画中画人像 6 位点停靠选项（左上 / 右上 / 左中 / 右中 / 左下 / 右下）。
+enum PortraitCornerOption: String, CaseIterable, Identifiable {
+    case topLeft = "top_left"
+    case topRight = "top_right"
+    case centerLeft = "center_left"
+    case centerRight = "center_right"
+    case bottomLeft = "bottom_left"
+    case bottomRight = "bottom_right"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
         case .topLeft: return "左上"
+        case .topRight: return "右上"
+        case .centerLeft: return "左中"
+        case .centerRight: return "右中"
+        case .bottomLeft: return "左下"
+        case .bottomRight: return "右下"
         }
     }
 
     var swiftUIAlignment: Alignment {
         switch self {
-        case .bottomRight: return .bottomTrailing
-        case .bottomLeft: return .bottomLeading
-        case .topRight: return .topTrailing
         case .topLeft: return .topLeading
+        case .topRight: return .topTrailing
+        case .centerLeft: return .leading
+        case .centerRight: return .trailing
+        case .bottomLeft: return .bottomLeading
+        case .bottomRight: return .bottomTrailing
         }
     }
 

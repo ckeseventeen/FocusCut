@@ -24,6 +24,10 @@ struct RecorderAndLibraryTests {
 
         // 700MB 可用空间：高于 500MB 底线，但低于 10 分钟预检需求，应先软警告，再允许绕过
         let softWarnModel = RecorderModel(sources: sources, permissions: perms, availableDiskBytes: 700_000_000)
+        // 录制默认不自动内录系统声音（避免外放回声），用户显式开启后生效
+        #expect(softWarnModel.captureSystemAudio == false)
+        softWarnModel.captureSystemAudio = true
+        #expect(softWarnModel.captureSystemAudio == true)
         softWarnModel.syncDeviceCatalog(
             displays: [DeviceChoice(id: "1", name: "Built-in"), DeviceChoice(id: "2", name: "Studio Display")],
             windows: [WindowDescriptor(id: 88, title: "Safari", appName: "Safari", bundleID: nil)],
@@ -154,5 +158,62 @@ struct RecorderAndLibraryTests {
         #expect(deleted)
         #expect(!FileManager.default.fileExists(atPath: renamedURL.path))
         #expect(bridge.projectListModel.projects.isEmpty)
+    }
+
+    @Test("PreviewAudioPlayer: 严格按 startOffsetUs 门控起播时间，杜绝起录时间差导致的双音前后错位回声")
+    func previewAudioPlayerRespectsTrackOffsetsStrictly() {
+        let micOffsetUs: Int64 = 601_673
+        let durationUs: Int64 = 10_000_000
+
+        // 早于起录偏移时必须保持暂停（nil），绝不允许钳位到 0 抢跑
+        #expect(PreviewAudioPlayer.mediaTimeUs(forSourceUs: 0, offsetUs: micOffsetUs, durationUs: durationUs) == nil)
+        #expect(PreviewAudioPlayer.mediaTimeUs(forSourceUs: 175_297, offsetUs: micOffsetUs, durationUs: durationUs) == nil)
+        #expect(PreviewAudioPlayer.mediaTimeUs(forSourceUs: micOffsetUs - 1, offsetUs: micOffsetUs, durationUs: durationUs) == nil)
+
+        // 到达并超过 startOffsetUs 后返回精确相对媒体时间
+        #expect(PreviewAudioPlayer.mediaTimeUs(forSourceUs: micOffsetUs, offsetUs: micOffsetUs, durationUs: durationUs) == 0)
+        #expect(PreviewAudioPlayer.mediaTimeUs(forSourceUs: micOffsetUs + 500_000, offsetUs: micOffsetUs, durationUs: durationUs) == 500_000)
+
+        // 播完轨道末尾后返回 nil 停播
+        #expect(PreviewAudioPlayer.mediaTimeUs(forSourceUs: micOffsetUs + durationUs, offsetUs: micOffsetUs, durationUs: durationUs) == nil)
+    }
+
+    @Test("RecorderModel: 录前画面/人像预设无损透传给初始工程样式，且悬浮小窗模式切换正常")
+    func recorderPreviewStyleTransfersToInitialStyle() {
+        let model = Fixtures.recorder(allSelected: true)
+        model.previewWallpaper = "gradient_warm"
+        model.previewPortraitMode = "circle"
+        model.previewPortraitShape = "rounded_rect"
+        model.previewPortraitCorner = "center_left"
+        model.previewPortraitScale = 0.45
+        model.previewPortraitMirrored = true
+        model.showFloatingPreviewHUD = false
+        model.floatingPreviewMode = .portraitOnly
+
+        let style = model.buildInitialStyle(
+            includeCamera: true,
+            includeIOS: false,
+            hideSystemCursor: true,
+            recordKeystrokes: true
+        )
+        #expect(style.wallpaper == "gradient_warm")
+        #expect(style.portraitMode == "circle")
+        #expect(style.portraitShape == "rounded_rect")
+        #expect(style.portraitCorner == "center_left")
+        #expect(abs(style.portraitScale - 0.45) < 0.001)
+        #expect(style.portraitMirrored == true)
+        #expect(!model.showFloatingPreviewHUD)
+        #expect(model.floatingPreviewMode == .portraitOnly)
+
+        // 未启用摄像头时强制关闭人像层
+        let noCamStyle = model.buildInitialStyle(
+            includeCamera: false,
+            includeIOS: true,
+            hideSystemCursor: false,
+            recordKeystrokes: false
+        )
+        #expect(noCamStyle.portraitMode == "off")
+        #expect(noCamStyle.iosBezelEnabled == true)
+        #expect(noCamStyle.cursorEnabled == false)
     }
 }

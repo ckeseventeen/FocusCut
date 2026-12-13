@@ -6,23 +6,22 @@ struct MenuBarRecorderView: View {
     @Environment(\.designTokens) private var tokens
     @Environment(\.isOffscreenShot) private var isOffscreenShot
     let model: RecorderModel
+    var isStandaloneWindow: Bool = false
 
-    init(model: RecorderModel) {
+    init(model: RecorderModel, isStandaloneWindow: Bool = false) {
         self.model = model
+        self.isStandaloneWindow = isStandaloneWindow
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("FocusCut", systemImage: "record.circle")
-                    .font(.headline)
-                Spacer()
-                Label(phaseText, systemImage: phaseSymbol)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(phaseTint)
-            }
+        let panelWidth: CGFloat = (isStandaloneWindow && !isOffscreenShot) ? 820 : tokens.metrics.menuBarWidth
 
-            if model.phase.isActiveSession {
+        return VStack(alignment: .leading, spacing: 14) {
+            headerBar
+
+            if isStandaloneWindow && !isOffscreenShot {
+                standaloneTwoColumnBody
+            } else if model.phase.isActiveSession {
                 RecordingIndicatorView(model: model)
             } else if isOffscreenShot {
                 idleContent
@@ -30,11 +29,51 @@ struct MenuBarRecorderView: View {
                 ScrollView {
                     idleContent
                 }
-                .frame(maxHeight: 540)
+                .frame(maxHeight: 580)
             }
         }
         .padding(tokens.spacing.panelPadding)
-        .frame(width: tokens.metrics.menuBarWidth, alignment: .leading)
+        .frame(width: panelWidth, alignment: .leading)
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "record.circle.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Color.red)
+            Text("FocusCut 录制控制台")
+                .font(.title3.weight(.semibold))
+            Spacer()
+            Label(phaseText, systemImage: phaseSymbol)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(phaseTint)
+        }
+    }
+
+    private var standaloneTwoColumnBody: some View {
+        HStack(alignment: .top, spacing: 18) {
+            VStack(alignment: .leading, spacing: 12) {
+                LiveCompositionPreviewCanvas(model: model)
+                RecorderPortraitQuickControls(model: model)
+                    .disabled(model.phase.isActiveSession)
+                    .opacity(model.phase.isActiveSession ? 0.72 : 1)
+            }
+            .frame(width: 416)
+
+            if model.phase.isActiveSession {
+                VStack(alignment: .leading, spacing: 12) {
+                    RecordingIndicatorView(model: model, showsLivePreview: false)
+                    floatingHUDControlCard
+                }
+                .frame(width: 354)
+            } else {
+                ScrollView {
+                    idleContent
+                }
+                .frame(width: 354)
+                .frame(maxHeight: 560)
+            }
+        }
     }
 
     private var idleContent: some View {
@@ -176,9 +215,60 @@ struct MenuBarRecorderView: View {
                     }
                 }
 
+                Toggle(isOn: Bindable(model).captureSystemAudio) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("录制系统声音（Mac 内录）")
+                            .font(.callout)
+                        Text("录网页/视频声音时开启；外放录麦建议关闭防回声")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.checkbox)
+
                 Toggle("录制结束后自动离线语音转写", isOn: Bindable(model).autoTranscribeAfterRecording)
-                    .font(.caption)
+                    .font(.callout)
                     .toggleStyle(.checkbox)
+
+                Divider()
+
+                floatingHUDControlCard
+            }
+        }
+    }
+
+    private var floatingHUDControlCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Bindable(model).showFloatingPreviewHUD) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("录制时显示桌面悬浮预览小窗")
+                        .font(.callout)
+                    Text("自动对录屏隐身，不会录进成片")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.checkbox)
+
+            if model.showFloatingPreviewHUD {
+                HStack(spacing: 8) {
+                    Picker("小窗视图", selection: Bindable(model).floatingPreviewMode) {
+                        ForEach(FloatingPreviewMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
+
+                    if model.phase == .idle {
+                        Button("打开小窗") {
+                            model.onOpenFloatingHUDRequested?()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
             }
         }
     }
@@ -221,7 +311,7 @@ struct MenuBarRecorderView: View {
                         }
                     }
                 }
-                .controlSize(.mini)
+                .controlSize(.small)
             }
         }
 

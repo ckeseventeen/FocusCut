@@ -12,7 +12,7 @@ struct EditorView: View {
     let onBackToProjects: (() -> Void)?
     let onOpenSettings: (() -> Void)?
     let exportRequestCount: Int
-    let onDropURLs: (([URL]) -> Void)?
+    let onDropURLs: (@MainActor ([URL]) -> Void)?
 
     @State private var isExportPresented = false
     @State private var isPlaying = false
@@ -25,7 +25,7 @@ struct EditorView: View {
         onBackToProjects: (() -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil,
         exportRequestCount: Int = 0,
-        onDropURLs: (([URL]) -> Void)? = nil
+        onDropURLs: (@MainActor ([URL]) -> Void)? = nil
     ) {
         self.model = model
         self.exportModel = exportModel
@@ -52,11 +52,11 @@ struct EditorView: View {
             } else {
                 HSplitView {
                     TranscriptPane(model: model, onOpenSettings: onOpenSettings)
-                        .frame(minWidth: 260, idealWidth: tokens.metrics.transcriptWidth)
+                        .frame(minWidth: 280, idealWidth: tokens.metrics.transcriptWidth)
                     previewAndTimeline
-                        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
                     StylePane(model: model, onImport: onImport)
-                        .frame(minWidth: 240, idealWidth: tokens.metrics.styleWidth)
+                        .frame(minWidth: 280, idealWidth: tokens.metrics.styleWidth)
                 }
             }
         }
@@ -181,7 +181,19 @@ struct EditorView: View {
     }
 
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
-        guard let onDropURLs, !providers.isEmpty else { return false }
+        guard let onDropURLs else { return false }
+        return DropFileURLReader.handleDrop(providers: providers, onLoaded: onDropURLs)
+    }
+}
+
+/// 统一读取桌面拖入的 `fileURL`：在 `nonisolated` 辅助函数中构造 ObjC 完成回调，避免跨队列派发时触发 Swift 6 主线程隔离断言。
+@MainActor
+enum DropFileURLReader {
+
+    static func handleDrop(
+        providers: [NSItemProvider],
+        onLoaded: @escaping @MainActor ([URL]) -> Void
+    ) -> Bool {
         let fileTypeID = UTType.fileURL.identifier
         let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(fileTypeID) }
         guard !matching.isEmpty else { return false }
@@ -189,12 +201,12 @@ struct EditorView: View {
         Task { @MainActor in
             var droppedURLs: [URL] = []
             for provider in matching {
-                if let url = await Self.loadFileURL(from: provider, typeIdentifier: fileTypeID) {
+                if let url = await loadFileURL(from: provider, typeIdentifier: fileTypeID) {
                     droppedURLs.append(url)
                 }
             }
             if !droppedURLs.isEmpty {
-                onDropURLs(droppedURLs)
+                onLoaded(droppedURLs)
             }
         }
         return true
@@ -202,16 +214,23 @@ struct EditorView: View {
 
     private static func loadFileURL(from provider: NSItemProvider, typeIdentifier: String) async -> URL? {
         await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
-                if let data = item as? Data,
-                   let str = String(data: data, encoding: .utf8),
-                   let url = URL(string: str) {
-                    continuation.resume(returning: url)
-                } else if let url = item as? URL {
-                    continuation.resume(returning: url)
-                } else {
-                    continuation.resume(returning: nil)
-                }
+            let handler = makeCompletionHandler(continuation)
+            provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil, completionHandler: handler)
+        }
+    }
+
+    nonisolated private static func makeCompletionHandler(
+        _ continuation: CheckedContinuation<URL?, Never>
+    ) -> @Sendable ((any NSSecureCoding)?, (any Error)?) -> Void {
+        return { item, _ in
+            if let data = item as? Data,
+               let str = String(data: data, encoding: .utf8),
+               let url = URL(string: str) {
+                continuation.resume(returning: url)
+            } else if let url = item as? URL {
+                continuation.resume(returning: url)
+            } else {
+                continuation.resume(returning: nil)
             }
         }
     }

@@ -28,24 +28,12 @@ struct StylePane: View {
     private var nativeForm: some View {
         Form {
             Section("壁纸") {
-                Picker("背景", selection: Binding(
-                    get: { model.style.wallpaper },
-                    set: { value in model.updateStyle { $0.wallpaper = value } }
-                )) {
-                    ForEach(WallpaperOption.allCases) { option in
-                        Text(option.title).tag(option.rawValue)
-                    }
-                    if isCustomWallpaper {
-                        Text(WallpaperOption.displayTitle(for: model.style.wallpaper))
-                            .tag(model.style.wallpaper)
-                    }
-                }
-                .pickerStyle(.menu)
-
-                Button("导入自定义图片…", systemImage: "photo") {
-                    onImport(.wallpaper)
-                }
-                .buttonStyle(.bordered)
+                WallpaperSwatchGrid(
+                    currentWallpaper: model.style.wallpaper,
+                    isCustomWallpaper: isCustomWallpaper,
+                    onSelect: { value in model.updateStyle { $0.wallpaper = value } },
+                    onImportCustom: { onImport(.wallpaper) }
+                )
             }
 
             Section("画面") {
@@ -74,8 +62,10 @@ struct StylePane: View {
                 .accessibilityLabel("画面圆角")
             }
 
-            Section("人像") {
-                Picker("人像模式", selection: Binding(
+            Section("人像画中画") {
+                let portraitOff = model.style.portraitMode == PortraitModeOption.off.rawValue
+
+                Picker("模式", selection: Binding(
                     get: { model.style.portraitMode },
                     set: { value in model.updateStyle { $0.portraitMode = value } }
                 )) {
@@ -85,18 +75,27 @@ struct StylePane: View {
                 }
                 .pickerStyle(.segmented)
 
-                Picker("位置", selection: Binding(
-                    get: { model.style.portraitCorner },
-                    set: { value in model.updateStyle { $0.portraitCorner = value } }
-                )) {
-                    ForEach(PortraitCornerOption.allCases) { corner in
-                        Text(corner.title).tag(corner.rawValue)
-                    }
+                PortraitShapePickerRow(
+                    selection: model.style.portraitShape,
+                    isDisabled: portraitOff,
+                    onSelect: { value in model.updateStyle { $0.portraitShape = value } }
+                )
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("屏幕位置").font(.caption).foregroundStyle(.secondary)
+                    PortraitPositionMatrix(
+                        selection: model.style.portraitCorner,
+                        isDisabled: portraitOff,
+                        onSelect: { value in model.updateStyle { $0.portraitCorner = value } }
+                    )
                 }
-                .pickerStyle(.segmented)
-                .disabled(model.style.portraitMode == PortraitModeOption.off.rawValue)
 
                 LabeledContent("大小", value: "\(Int((model.style.portraitScale * 100).rounded()))%")
+                PortraitSizePresetRow(
+                    currentScale: model.style.portraitScale,
+                    isDisabled: portraitOff,
+                    onSelect: { value in model.updateStyle { $0.portraitScale = value } }
+                )
                 Slider(
                     value: Binding(
                         get: { model.style.portraitScale },
@@ -106,7 +105,13 @@ struct StylePane: View {
                     step: 0.02,
                     onEditingChanged: handleStyleSliderEditing
                 )
-                .disabled(model.style.portraitMode == PortraitModeOption.off.rawValue)
+                .disabled(portraitOff)
+
+                Toggle("水平镜像翻转", isOn: Binding(
+                    get: { model.style.portraitMirrored },
+                    set: { value in model.updateStyle { $0.portraitMirrored = value } }
+                ))
+                .disabled(portraitOff)
             }
 
             Section("音频混音") {
@@ -202,8 +207,8 @@ struct StylePane: View {
                 LabeledContent("画面圆角", value: "\(model.style.cornerRadiusPx) px")
                 Divider()
                 Text("人像").font(.headline)
-                LabeledContent("人像模式", value: PortraitModeOption.displayTitle(for: model.style.portraitMode))
-                LabeledContent("位置", value: PortraitCornerOption.displayTitle(for: model.style.portraitCorner))
+                LabeledContent("模式 / 样式", value: "\(PortraitModeOption.displayTitle(for: model.style.portraitMode)) · \(PortraitShapeOption.displayTitle(for: model.style.portraitShape))")
+                LabeledContent("位置 / 大小", value: "\(PortraitCornerOption.displayTitle(for: model.style.portraitCorner)) · \(Int((model.style.portraitScale * 100).rounded()))%")
                 Divider()
                 Text("音频混音").font(.headline)
                 LabeledContent("麦克风", value: model.style.micMuted ? "已静音" : "\(Int((model.style.micVolume * 100).rounded()))%")

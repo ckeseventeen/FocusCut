@@ -6,7 +6,7 @@ import Vision
 import FocusCutCore
 #endif
 
-/// Vision 人像分割与背景虚化 / 圆形画中画处理（spec.md §7.2 / T-17）。
+/// Vision 人像分割与多形状/镜像画中画处理（circle / rounded_rect / rectangle + 水平镜像）。
 public enum PortraitSegmenter {
 
     public enum Quality: Sendable {
@@ -14,7 +14,6 @@ public enum PortraitSegmenter {
         case exportAccurate
     }
 
-    /// 对摄像头帧执行人像分割（`blur_background`）或圆形裁剪（`circle`），返回可直接合成的正方形 `CGImage`。
     public static func renderPortrait(
         cameraImage: CGImage,
         mode: String,
@@ -22,50 +21,78 @@ public enum PortraitSegmenter {
         sidePx: Int,
         context: CIContext
     ) -> CGImage? {
-        guard mode != "off", sidePx > 4 else { return nil }
+        renderPortrait(
+            cameraImage: cameraImage,
+            mode: mode,
+            shape: "circle",
+            mirrored: false,
+            quality: quality,
+            targetSize: CGSize(width: sidePx, height: sidePx),
+            context: context
+        )
+    }
 
-        let side = CGFloat(sidePx)
+    /// 对摄像头帧执行裁剪、可选水平镜像、背景虚化与外框裁剪（圆形 / 圆角矩形 / 直角矩形）。
+    public static func renderPortrait(
+        cameraImage: CGImage,
+        mode: String,
+        shape: String = "circle",
+        mirrored: Bool = false,
+        quality: Quality,
+        targetSize: CGSize,
+        context: CIContext
+    ) -> CGImage? {
+        guard mode != "off", targetSize.width > 4, targetSize.height > 4 else { return nil }
+
+        let targetPx = CGSize(width: CGFloat(max(4, Int(targetSize.width.rounded()))), height: CGFloat(max(4, Int(targetSize.height.rounded()))))
         let sourceCI = CIImage(cgImage: cameraImage)
-        let cropped = centerSquare(sourceCI, targetSide: side)
+        var prepared = aspectFillCrop(sourceCI, targetSize: targetPx)
+        if mirrored {
+            prepared = prepared
+                .transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: targetPx.width, ty: 0))
+                .cropped(to: CGRect(origin: .zero, size: targetPx))
+        }
 
         let composited: CIImage
         if mode == "blur_background",
-           let maskCI = generatePersonMask(from: cropped, quality: quality, targetExtent: cropped.extent) {
-            let blurred = cropped
+           let maskCI = generatePersonMask(from: prepared, quality: quality, targetExtent: prepared.extent) {
+            let blurRadius = max(12.0, min(targetPx.width, targetPx.height) * 0.08)
+            let blurred = prepared
                 .clampedToExtent()
-                .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(12.0, side * 0.08)])
-                .cropped(to: cropped.extent)
+                .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: blurRadius])
+                .cropped(to: prepared.extent)
 
             let blend = CIFilter(name: "CIBlendWithMask")
-            blend?.setValue(cropped, forKey: kCIInputImageKey)
+            blend?.setValue(prepared, forKey: kCIInputImageKey)
             blend?.setValue(blurred, forKey: kCIInputBackgroundImageKey)
             blend?.setValue(maskCI, forKey: kCIInputMaskImageKey)
-            composited = blend?.outputImage?.cropped(to: cropped.extent) ?? cropped
+            composited = blend?.outputImage?.cropped(to: prepared.extent) ?? prepared
         } else {
-            composited = cropped
+            composited = prepared
         }
 
-        guard let flatImage = context.createCGImage(composited, from: cropped.extent) else {
+        guard let flatImage = context.createCGImage(composited, from: prepared.extent) else {
             return nil
         }
-        return clipCircleWithBorder(image: flatImage, side: side)
+        return clipWithBorder(image: flatImage, size: targetPx, shape: shape)
     }
 
-    private static func centerSquare(_ image: CIImage, targetSide: CGFloat) -> CIImage {
+    private static func aspectFillCrop(_ image: CIImage, targetSize: CGSize) -> CIImage {
         let extent = image.extent
-        let minSide = min(extent.width, extent.height)
-        guard minSide > 0 else { return image }
+        guard extent.width > 0, extent.height > 0 else { return image }
 
-        let cropOriginX = extent.minX + (extent.width - minSide) * 0.5
-        let cropOriginY = extent.minY + (extent.height - minSide) * 0.5
-        let square = image
-            .cropped(to: CGRect(x: cropOriginX, y: cropOriginY, width: minSide, height: minSide))
-            .transformed(by: CGAffineTransform(translationX: -cropOriginX, y: -cropOriginY))
-
-        let scale = targetSide / minSide
-        return square
+        let scale = max(targetSize.width / extent.width, targetSize.height / extent.height)
+        let shifted = image
+            .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            .cropped(to: CGRect(x: 0, y: 0, width: targetSide, height: targetSide))
+        let scaledW = extent.width * scale
+        let scaledH = extent.height * scale
+        let cropX = (scaledW - targetSize.width) * 0.5
+        let cropY = (scaledH - targetSize.height) * 0.5
+        return shifted
+            .cropped(to: CGRect(x: cropX, y: cropY, width: targetSize.width, height: targetSize.height))
+            .transformed(by: CGAffineTransform(translationX: -cropX, y: -cropY))
+            .cropped(to: CGRect(origin: .zero, size: targetSize))
     }
 
     private static func generatePersonMask(
@@ -92,29 +119,51 @@ public enum PortraitSegmenter {
         }
     }
 
-    private static func clipCircleWithBorder(image: CGImage, side: CGFloat) -> CGImage? {
-        let intSide = max(4, Int(side.rounded()))
+    private static func clipWithBorder(image: CGImage, size: CGSize, shape: String) -> CGImage? {
+        let intW = max(4, Int(size.width.rounded()))
+        let intH = max(4, Int(size.height.rounded()))
         guard let cg = CGContext(
             data: nil,
-            width: intSide,
-            height: intSide,
+            width: intW,
+            height: intH,
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
 
-        let rect = CGRect(x: 0, y: 0, width: CGFloat(intSide), height: CGFloat(intSide))
+        let rect = CGRect(x: 0, y: 0, width: CGFloat(intW), height: CGFloat(intH))
+        let minSide = min(rect.width, rect.height)
+        let lineWidth = max(2.0, minSide * 0.022)
+        let strokeRect = rect.insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5)
+
         cg.saveGState()
-        cg.addEllipse(in: rect)
-        cg.clip()
+        switch shape {
+        case "rounded_rect":
+            let radius = minSide * 0.14
+            cg.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            cg.clip()
+        case "rectangle":
+            cg.clip(to: rect)
+        default:
+            cg.addEllipse(in: rect)
+            cg.clip()
+        }
         cg.draw(image, in: rect)
         cg.restoreGState()
 
-        let lineWidth = max(2.0, CGFloat(intSide) * 0.025)
         cg.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.9))
         cg.setLineWidth(lineWidth)
-        cg.strokeEllipse(in: rect.insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5))
+        switch shape {
+        case "rounded_rect":
+            let insetRadius = max(2, minSide * 0.14 - lineWidth * 0.5)
+            cg.addPath(CGPath(roundedRect: strokeRect, cornerWidth: insetRadius, cornerHeight: insetRadius, transform: nil))
+            cg.strokePath()
+        case "rectangle":
+            cg.stroke(strokeRect)
+        default:
+            cg.strokeEllipse(in: strokeRect)
+        }
         return cg.makeImage()
     }
 }

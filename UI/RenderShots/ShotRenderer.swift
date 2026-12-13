@@ -70,13 +70,13 @@ enum ShotRenderer {
 
     /// 一套方案下的全部截图：6 个页面 + 各页面的状态变体。
     static func shots(for tokens: DesignTokens) -> [Shot] {
-        let menuBarSize = CGSize(width: tokens.metrics.menuBarWidth, height: 560)
+        let menuBarSize = CGSize(width: tokens.metrics.menuBarWidth, height: 620)
         let editorSize = CGSize(
             width: tokens.metrics.windowMinWidth,
             height: tokens.metrics.windowMinHeight
         )
         let exportSize = CGSize(width: tokens.metrics.exportWidth, height: 420)
-        let projectListSize = CGSize(width: tokens.metrics.projectListWidth, height: 460)
+        let projectListSize = CGSize(width: tokens.metrics.projectListWidth, height: 500)
 
         return [
             Shot(name: "01-menubar-recorder", page: "菜单栏录制器（待命）", size: menuBarSize,

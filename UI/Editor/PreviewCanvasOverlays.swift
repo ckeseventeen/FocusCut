@@ -98,38 +98,45 @@ struct PortraitPreviewBadge: View {
 
     var body: some View {
         let clampedScale = min(max(style.portraitScale, AppConstants.portraitMinScale), AppConstants.portraitMaxScale)
-        let side = canvas.height * CGFloat(clampedScale)
+        let height = canvas.height * CGFloat(clampedScale)
+        let shape = PortraitShapeOption(rawValue: style.portraitShape) ?? .circle
+        let width = (shape == .circle) ? height : min(canvas.width * 0.85, height * 4.0 / 3.0)
+        let cornerRadius: CGFloat = switch shape {
+        case .circle: height * 0.5
+        case .roundedRect: height * 0.14
+        case .rectangle: 0
+        }
         let alignment = PortraitCornerOption(rawValue: style.portraitCorner)?.swiftUIAlignment ?? .bottomTrailing
         let isBlur = style.portraitMode == PortraitModeOption.blurBackground.rawValue
+        let borderWidth = max(2, canvas.height * 0.008)
 
         return ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [Color(hex: 0x334155), Color(hex: 0x1E293B)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+            LinearGradient(
+                colors: [Color(hex: 0x334155), Color(hex: 0x1E293B)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
             RadialGradient(
                 colors: [Color(hex: 0x60A5FA, opacity: isBlur ? 0.35 : 0.14), .clear],
                 center: .top,
                 startRadius: 2,
-                endRadius: side * 0.7
+                endRadius: max(width, height) * 0.7
             )
             Image(systemName: "person.fill")
-                .font(.system(size: side * 0.44, weight: .medium))
+                .font(.system(size: min(width, height) * 0.44, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.88))
+                .scaleEffect(x: style.portraitMirrored ? -1 : 1, y: 1)
         }
-        .frame(width: side, height: side)
-        .clipShape(Circle())
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
-            Circle().stroke(
-                isBlur ? tokens.palette.accent.opacity(0.75) : Color.white.opacity(0.85),
-                lineWidth: max(2, canvas.height * 0.008)
-            )
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(
+                    isBlur ? tokens.palette.accent.opacity(0.75) : Color.white.opacity(0.85),
+                    lineWidth: borderWidth
+                )
         )
-        .shadow(color: Color.black.opacity(0.45), radius: 8, y: 4)
+        .shadow(color: Color.black.opacity(0.45), radius: 10, y: 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
         .padding(canvas.height * 0.055)
     }

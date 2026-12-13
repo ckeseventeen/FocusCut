@@ -28,9 +28,21 @@ extension AppRuntimeBridge {
         recorderModel.onResolvePermissionsThenStart = { [weak self] missing in
             self?.resolvePermissionsAndStart(missing)
         }
+        recorderModel.onLivePreviewNeedsRefresh = { [weak self] in
+            self?.refreshIdleLivePreview()
+        }
+        recorderModel.onFloatingHUDNeedsSync = { [weak self] in
+            self?.syncFloatingPreviewHUD()
+        }
+        recorderModel.onOpenFloatingHUDRequested = { [weak self] in
+            self?.openFloatingHUDWhileIdle()
+        }
     }
 
     func beginRealRecording() {
+        previewAudioPlayer.pause()
+        syncFloatingPreviewHUD(forceShowForRecording: true)
+
         let selectedKinds = Set(recorderModel.selectedSources.map(\.kind))
         let rootURL = uniqueRecordingPackageURL(draftName: recorderModel.projectNameDraft)
 
@@ -49,12 +61,16 @@ extension AppRuntimeBridge {
 
         // 未授辅助功能权限时不隐藏系统原生光标，防止画面上丢失鼠标指针。
         let hasAccessibility = CapturePermissions.status(of: .accessibility) == .granted
+        var excluded = Array(recorderModel.excludedWindowIDs)
+        if let hudID = floatingPreviewHUD.windowID {
+            excluded.append(hudID)
+        }
 
         let config = CaptureConfiguration(
             scope: scope,
-            excludedWindowIDs: Array(recorderModel.excludedWindowIDs),
+            excludedWindowIDs: excluded,
             hideSystemCursor: hasAccessibility,
-            captureSystemAudio: true,
+            captureSystemAudio: recorderModel.captureSystemAudio,
             captureIOSDeviceID: iosID,
             captureCameraID: camID,
             captureMicrophoneID: micID,
@@ -62,33 +78,59 @@ extension AppRuntimeBridge {
             canvas: recorderModel.recordingQuality.canvas
         )
 
+        let includeCamera = selectedKinds.contains(.camera)
+        let includeIOS = selectedKinds.contains(.iosScreen) && iosID != nil
+        let initialStyle = recorderModel.buildInitialStyle(
+            includeCamera: includeCamera,
+            includeIOS: includeIOS,
+            hideSystemCursor: hasAccessibility,
+            recordKeystrokes: hasAccessibility
+        )
+
         let request = RecordingRequest(
             packageRoot: rootURL,
             configuration: config,
             includeMacScreen: selectedKinds.contains(.macScreen),
-            includeIOSScreen: selectedKinds.contains(.iosScreen) && iosID != nil,
-            includeCamera: selectedKinds.contains(.camera),
+            includeIOSScreen: includeIOS,
+            includeCamera: includeCamera,
             includeMicrophone: selectedKinds.contains(.microphone),
             preflightDurationMinutes: recorderModel.preflightDurationMinutes,
-            bypassDiskSoftWarning: recorderModel.bypassDiskSoftWarning
+            bypassDiskSoftWarning: recorderModel.bypassDiskSoftWarning,
+            initialStyle: initialStyle
         )
 
         startRecordingTask = Task { [weak self] () -> ProjectPackage? in
             guard let self else { return nil }
+            await self.stopIdleCameraPreview()
             do {
-                _ = try await self.recordingSession.start(request) { [weak self] in
-                    Task { @MainActor in
-                        self?.recorderModel.stop()
+                _ = try await self.recordingSession.start(
+                    request,
+                    onStopShortcut: { [weak self] in
+                        Task { @MainActor in
+                            self?.recorderModel.stop()
+                        }
+                    },
+                    onScreenPreviewFrame: { [weak self] image in
+                        Task { @MainActor [weak self] in
+                            self?.recorderModel.liveScreenPreviewImage = image
+                        }
+                    },
+                    onCameraPreviewFrame: { [weak self] image in
+                        Task { @MainActor [weak self] in
+                            self?.recorderModel.liveCameraPreviewImage = image
+                        }
                     }
-                }
+                )
                 let pkg = ProjectPackage(root: rootURL)
                 self.recordingPackage = pkg
                 self.recorderModel.confirmRecordingStarted()
+                self.syncFloatingPreviewHUD(forceShowForRecording: true)
                 self.startDurationTicker()
                 return pkg
             } catch {
                 self.recordingPackage = nil
                 self.recorderModel.failWithMessage("启动录制失败：\(error.localizedDescription)")
+                self.hideFloatingHUDOnRecordingEnd()
                 return nil
             }
         }
@@ -110,6 +152,7 @@ extension AppRuntimeBridge {
                 self.recordingPackage = nil
                 self.recorderModel.finishFinalizing()
                 self.recorderModel.projectNameDraft = ""
+                self.hideFloatingHUDOnRecordingEnd()
                 self.refreshProjectList()
                 if let targetRoot {
                     let hasMic = finishedProject.tracks.contains { $0.type == .microphone }
@@ -118,6 +161,7 @@ extension AppRuntimeBridge {
             } catch {
                 self.recordingPackage = nil
                 self.recorderModel.finishFinalizing()
+                self.hideFloatingHUDOnRecordingEnd()
                 self.recorderModel.failWithMessage("收尾保存失败：\(error.localizedDescription)")
             }
         }
@@ -147,6 +191,7 @@ extension AppRuntimeBridge {
             cameras: cams,
             microphones: mics
         )
+        refreshIdleLivePreview()
     }
 
     private func uniqueRecordingPackageURL(draftName: String) -> URL {

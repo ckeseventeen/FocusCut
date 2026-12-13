@@ -13,6 +13,7 @@ public struct RecordingRequest: Sendable {
     public let includeMicrophone: Bool
     public let preflightDurationMinutes: Int
     public let bypassDiskSoftWarning: Bool
+    public let initialStyle: Style?
 
     public init(
         packageRoot: URL,
@@ -22,7 +23,8 @@ public struct RecordingRequest: Sendable {
         includeCamera: Bool = false,
         includeMicrophone: Bool = true,
         preflightDurationMinutes: Int = AppConstants.defaultPreflightDurationMinutes,
-        bypassDiskSoftWarning: Bool = false
+        bypassDiskSoftWarning: Bool = false,
+        initialStyle: Style? = nil
     ) {
         self.packageRoot = packageRoot
         self.configuration = configuration
@@ -32,5 +34,6 @@ public struct RecordingRequest: Sendable {
         self.includeMicrophone = includeMicrophone
         self.preflightDurationMinutes = max(1, preflightDurationMinutes)
         self.bypassDiskSoftWarning = bypassDiskSoftWarning
+        self.initialStyle = initialStyle
     }
 }

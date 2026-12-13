@@ -89,77 +89,59 @@ public actor ScreenCaptureSource {
         return ShareableCatalog(displays: displays, windows: windows)
     }
 
+    /// 截取单帧屏幕缩略图用于录前待命预览（仅取低分辨率缩略帧，失败返回 nil）。
+    public static func capturePreviewSnapshot(
+        scope: CaptureScope,
+        excludedWindowIDs: [UInt32]
+    ) async -> CGImage? {
+        guard CapturePermissions.status(of: .screenRecording) == .granted else { return nil }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let resolved = try resolveFilter(scope: scope, excludedWindowIDs: excludedWindowIDs, in: content)
+            let config = SCStreamConfiguration()
+            let aspect = Double(resolved.targetWidth) / Double(max(1, resolved.targetHeight))
+            let previewW = min(640, max(160, resolved.targetWidth))
+            let previewH = max(90, Int((Double(previewW) / max(0.2, aspect)).rounded()))
+            config.width = previewW - (previewW % 2)
+            config.height = previewH - (previewH % 2)
+            config.pixelFormat = kCVPixelFormatType_32BGRA
+            config.showsCursor = true
+            config.capturesAudio = false
+            if let sourceRect = resolved.sourceRect {
+                config.sourceRect = sourceRect
+            }
+            return try await SCScreenshotManager.captureImage(contentFilter: resolved.filter, configuration: config)
+        } catch {
+            return nil
+        }
+    }
+
     public func start(
         outputURL: URL,
-        configuration: CaptureConfiguration
+        configuration: CaptureConfiguration,
+        onPreviewFrame: (@Sendable (CGImage) -> Void)? = nil
     ) async throws -> CGRect {
         guard stream == nil else { throw CaptureError.alreadyRunning }
 
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let excludedIDSet = Set(configuration.excludedWindowIDs)
-        let exceptedWindows = content.windows.filter { excludedIDSet.contains($0.windowID) }
-
-        let filter: SCContentFilter
-        let targetWidth: Int
-        let targetHeight: Int
-        let captureRect: CGRect
-        var streamSourceRect: CGRect?
-
-        switch configuration.scope {
-        case .fullDisplay(let displayID):
-            let display = displayID.flatMap { id in content.displays.first { $0.displayID == id } }
-                ?? content.displays.first
-            guard let display else { throw CaptureError.noDisplayAvailable }
-            filter = SCContentFilter(display: display, excludingWindows: exceptedWindows)
-            // 等比缩放到画布上限内，避免非 16:9 Retina 屏出现左右黑边导致光标/缩放错位。
-            let rawW = Double(max(1, display.width * 2))
-            let rawH = Double(max(1, display.height * 2))
-            let scale = min(
-                1.0,
-                min(Double(configuration.canvas.width) / rawW, Double(configuration.canvas.height) / rawH)
-            )
-            targetWidth = max(2, Int((rawW * scale).rounded()))
-            targetHeight = max(2, Int((rawH * scale).rounded()))
-            captureRect = display.frame
-
-        case .window(let windowID, _):
-            guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
-                throw CaptureError.windowNotFound(windowID)
-            }
-            filter = SCContentFilter(desktopIndependentWindow: window)
-            targetWidth = max(2, Int(window.frame.width * 2))
-            targetHeight = max(2, Int(window.frame.height * 2))
-            captureRect = window.frame
-
-        case .region(let x, let y, let w, let h):
-            guard let display = content.displays.first else { throw CaptureError.noDisplayAvailable }
-            filter = SCContentFilter(display: display, excludingWindows: exceptedWindows)
-            let clampedX = min(max(0, x), 0.95)
-            let clampedY = min(max(0, y), 0.95)
-            let clampedW = min(max(0.05, w), 1.0 - clampedX)
-            let clampedH = min(max(0.05, h), 1.0 - clampedY)
-            targetWidth = max(2, Int(Double(display.width) * clampedW * 2))
-            targetHeight = max(2, Int(Double(display.height) * clampedH * 2))
-            let localRect = CGRect(
-                x: CGFloat(display.width) * clampedX,
-                y: CGFloat(display.height) * clampedY,
-                width: CGFloat(display.width) * clampedW,
-                height: CGFloat(display.height) * clampedH
-            )
-            streamSourceRect = localRect
-            captureRect = localRect.offsetBy(dx: display.frame.minX, dy: display.frame.minY)
-        }
+        let resolved = try Self.resolveFilter(
+            scope: configuration.scope,
+            excludedWindowIDs: configuration.excludedWindowIDs,
+            in: content,
+            maxCanvas: configuration.canvas
+        )
 
         let streamConfig = SCStreamConfiguration()
-        streamConfig.width = max(2, targetWidth - (targetWidth % 2))
-        streamConfig.height = max(2, targetHeight - (targetHeight % 2))
+        streamConfig.width = max(2, resolved.targetWidth - (resolved.targetWidth % 2))
+        streamConfig.height = max(2, resolved.targetHeight - (resolved.targetHeight % 2))
         streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, configuration.canvas.fps)))
         streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
         streamConfig.showsCursor = !configuration.hideSystemCursor
         streamConfig.capturesAudio = configuration.captureSystemAudio
+        streamConfig.excludesCurrentProcessAudio = true
         streamConfig.sampleRate = AppConstants.defaultAudioSampleRate
         streamConfig.channelCount = 2
-        if let streamSourceRect {
+        if let streamSourceRect = resolved.sourceRect {
             streamConfig.sourceRect = streamSourceRect
         }
 
@@ -172,8 +154,8 @@ public actor ScreenCaptureSource {
             timing: timing
         )
         let queue = DispatchQueue(label: "local.focuscut.screencapture.writer")
-        let handler = StreamDelegate(writer: movieWriter, queue: queue)
-        let scStream = SCStream(filter: filter, configuration: streamConfig, delegate: handler)
+        let handler = StreamDelegate(writer: movieWriter, queue: queue, onPreviewFrame: onPreviewFrame)
+        let scStream = SCStream(filter: resolved.filter, configuration: streamConfig, delegate: handler)
 
         try scStream.addStreamOutput(handler, type: .screen, sampleHandlerQueue: queue)
         if configuration.captureSystemAudio {
@@ -183,7 +165,81 @@ public actor ScreenCaptureSource {
         try await scStream.startCapture()
         self.delegate = handler
         self.stream = scStream
-        return captureRect
+        return resolved.captureRect
+    }
+
+    private struct ResolvedFilter {
+        let filter: SCContentFilter
+        let targetWidth: Int
+        let targetHeight: Int
+        let captureRect: CGRect
+        let sourceRect: CGRect?
+    }
+
+    private static func resolveFilter(
+        scope: CaptureScope,
+        excludedWindowIDs: [UInt32],
+        in content: SCShareableContent,
+        maxCanvas: Canvas? = nil
+    ) throws -> ResolvedFilter {
+        let excludedIDSet = Set(excludedWindowIDs)
+        let exceptedWindows = content.windows.filter { excludedIDSet.contains($0.windowID) }
+
+        switch scope {
+        case .fullDisplay(let displayID):
+            let display = displayID.flatMap { id in content.displays.first { $0.displayID == id } }
+                ?? content.displays.first
+            guard let display else { throw CaptureError.noDisplayAvailable }
+            let filter = SCContentFilter(display: display, excludingWindows: exceptedWindows)
+            let rawW = Double(max(1, display.width * 2))
+            let rawH = Double(max(1, display.height * 2))
+            let scale: Double
+            if let maxCanvas {
+                scale = min(1.0, min(Double(maxCanvas.width) / rawW, Double(maxCanvas.height) / rawH))
+            } else {
+                scale = 1.0
+            }
+            return ResolvedFilter(
+                filter: filter,
+                targetWidth: max(2, Int((rawW * scale).rounded())),
+                targetHeight: max(2, Int((rawH * scale).rounded())),
+                captureRect: display.frame,
+                sourceRect: nil
+            )
+
+        case .window(let windowID, _):
+            guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
+                throw CaptureError.windowNotFound(windowID)
+            }
+            return ResolvedFilter(
+                filter: SCContentFilter(desktopIndependentWindow: window),
+                targetWidth: max(2, Int(window.frame.width * 2)),
+                targetHeight: max(2, Int(window.frame.height * 2)),
+                captureRect: window.frame,
+                sourceRect: nil
+            )
+
+        case .region(let x, let y, let w, let h):
+            guard let display = content.displays.first else { throw CaptureError.noDisplayAvailable }
+            let filter = SCContentFilter(display: display, excludingWindows: exceptedWindows)
+            let clampedX = min(max(0, x), 0.95)
+            let clampedY = min(max(0, y), 0.95)
+            let clampedW = min(max(0.05, w), 1.0 - clampedX)
+            let clampedH = min(max(0.05, h), 1.0 - clampedY)
+            let localRect = CGRect(
+                x: CGFloat(display.width) * clampedX,
+                y: CGFloat(display.height) * clampedY,
+                width: CGFloat(display.width) * clampedW,
+                height: CGFloat(display.height) * clampedH
+            )
+            return ResolvedFilter(
+                filter: filter,
+                targetWidth: max(2, Int(Double(display.width) * clampedW * 2)),
+                targetHeight: max(2, Int(Double(display.height) * clampedH * 2)),
+                captureRect: localRect.offsetBy(dx: display.frame.minX, dy: display.frame.minY),
+                sourceRect: localRect
+            )
+        }
     }
 
     public func pause() {
@@ -229,10 +285,17 @@ private final class StreamDelegate: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private let writer: FragmentedMovieWriter
     private let queue: DispatchQueue
+    private let previewDownscaler = PreviewFrameDownscaler(minIntervalUs: 200_000, maxWidth: 480)
+    private let onPreviewFrame: (@Sendable (CGImage) -> Void)?
 
-    init(writer: FragmentedMovieWriter, queue: DispatchQueue) {
+    init(
+        writer: FragmentedMovieWriter,
+        queue: DispatchQueue,
+        onPreviewFrame: (@Sendable (CGImage) -> Void)?
+    ) {
         self.writer = writer
         self.queue = queue
+        self.onPreviewFrame = onPreviewFrame
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -244,10 +307,13 @@ private final class StreamDelegate: NSObject, SCStreamOutput, SCStreamDelegate {
                   let rawStatus = attachments.first?[.status] as? Int,
                   let status = SCFrameStatus(rawValue: rawStatus),
                   status == .complete,
-                  CMSampleBufferGetImageBuffer(sampleBuffer) != nil else {
+                  let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else {
                 return
             }
             writer.appendVideo(sampleBuffer)
+            if let onPreviewFrame, let image = previewDownscaler.makeImage(from: pb) {
+                onPreviewFrame(image)
+            }
         case .audio:
             writer.appendAudio(sampleBuffer)
         case .microphone:

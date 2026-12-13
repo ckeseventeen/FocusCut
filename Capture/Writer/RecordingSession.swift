@@ -67,7 +67,9 @@ public actor RecordingSession {
     /// 启动分轨录制：先占住 `.starting` 状态再做磁盘预检，随后原子写入 `project.json`（`state: .recording`）。
     public func start(
         _ request: RecordingRequest,
-        onStopShortcut: @escaping @Sendable () -> Void
+        onStopShortcut: @escaping @Sendable () -> Void,
+        onScreenPreviewFrame: (@Sendable (CGImage) -> Void)? = nil,
+        onCameraPreviewFrame: (@Sendable (CGImage) -> Void)? = nil
     ) async throws -> Project {
         guard case .idle = state else { throw SessionError.alreadyActive }
         state = .starting
@@ -109,21 +111,22 @@ public actor RecordingSession {
 
             let initialTracks = buildInitialTracks(request)
             let formatter = ISO8601DateFormatter()
+            let initialStyle = request.initialStyle ?? Style(
+                wallpaper: "gradient_midnight",
+                paddingPx: 64,
+                cornerRadiusPx: 20,
+                portraitMode: request.includeCamera ? "blur_background" : "off",
+                iosBezelEnabled: request.includeIOSScreen,
+                cursorEnabled: request.configuration.hideSystemCursor,
+                clickEffectEnabled: request.configuration.hideSystemCursor,
+                keystrokeOverlayEnabled: request.configuration.recordKeystrokes && request.configuration.hideSystemCursor
+            )
             let initialProject = Project(
                 schemaVersion: AppConstants.schemaVersion,
                 createdAt: formatter.string(from: Date()),
                 state: .recording,
                 canvas: request.configuration.canvas,
-                style: Style(
-                    wallpaper: "gradient_midnight",
-                    paddingPx: 64,
-                    cornerRadiusPx: 20,
-                    portraitMode: request.includeCamera ? "blur_background" : "off",
-                    iosBezelEnabled: request.includeIOSScreen,
-                    cursorEnabled: request.configuration.hideSystemCursor,
-                    clickEffectEnabled: request.configuration.hideSystemCursor,
-                    keystrokeOverlayEnabled: request.configuration.recordKeystrokes && request.configuration.hideSystemCursor
-                ),
+                style: initialStyle,
                 tracks: initialTracks,
                 sourceDurationUs: 0
             )
@@ -138,7 +141,8 @@ public actor RecordingSession {
                 let screen = ScreenCaptureSource(sessionStartHostUs: hostStart)
                 captureRect = try await screen.start(
                     outputURL: package.mediaDirectory.appendingPathComponent("mac_screen.mov"),
-                    configuration: request.configuration
+                    configuration: request.configuration,
+                    onPreviewFrame: onScreenPreviewFrame
                 )
                 sources.screen = screen
             }
@@ -156,7 +160,8 @@ public actor RecordingSession {
                 try await cam.start(
                     deviceID: request.configuration.captureCameraID,
                     outputURL: package.mediaDirectory.appendingPathComponent("camera.mov"),
-                    fps: request.configuration.canvas.fps
+                    fps: request.configuration.canvas.fps,
+                    onPreviewFrame: onCameraPreviewFrame
                 )
                 sources.camera = cam
             }

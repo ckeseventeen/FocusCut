@@ -101,7 +101,7 @@ struct ExportPanelView: View {
             }
             .padding()
         }
-        .frame(minWidth: 460, idealWidth: 460, maxWidth: 460, minHeight: 340)
+        .frame(minWidth: 500, idealWidth: 500, maxWidth: 500, minHeight: 380)
     }
 
     @ViewBuilder

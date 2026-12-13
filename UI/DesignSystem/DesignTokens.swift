@@ -121,21 +121,21 @@ struct DesignTokens: Sendable, Equatable {
             recording: .red
         ),
         type: TypeScale(
-            caption: 11, body: 13, title: 15, headline: 20, display: 28,
+            caption: 12, body: 14, title: 16, headline: 22, display: 30,
             bodyLineHeightMultiple: 1.4
         ),
-        spacing: Spacing(xxs: 4, xs: 8, s: 12, m: 16, l: 24, xl: 32, panelPadding: 14),
-        radii: Radii(control: 6, card: 10, overlay: 12),
+        spacing: Spacing(xxs: 4, xs: 8, s: 12, m: 16, l: 24, xl: 32, panelPadding: 16),
+        radii: Radii(control: 8, card: 12, overlay: 14),
         shadow: Shadow(
             smallColor: Color.black.opacity(0.12), smallRadius: 4, smallY: 1,
-            largeColor: Color.black.opacity(0.2), largeRadius: 18, largeY: 8
+            largeColor: Color.black.opacity(0.22), largeRadius: 20, largeY: 8
         ),
         metrics: Metrics(
-            windowMinWidth: 1120, windowMinHeight: 740,
-            transcriptWidth: 300, styleWidth: 280, styleHeight: 204,
+            windowMinWidth: 1180, windowMinHeight: 760,
+            transcriptWidth: 320, styleWidth: 320, styleHeight: 204,
             previewHeightRatio: 0, lowerTranscriptRatio: 0,
-            timelineHeight: 156, menuBarWidth: 332, exportWidth: 460,
-            projectListWidth: 540, previewAspectRatio: 16.0 / 9.0
+            timelineHeight: 184, menuBarWidth: 392, exportWidth: 500,
+            projectListWidth: 780, previewAspectRatio: 16.0 / 9.0
         )
     )
 

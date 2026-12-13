@@ -24,6 +24,11 @@ final class AppRuntimeBridge {
     var onRequestOpenEditorWindow: (() -> Void)?
 
     let recordingSession = RecordingSession()
+    let cameraPreviewMonitor = CameraPreviewMonitor()
+    let floatingPreviewHUD = FloatingPreviewHUDController()
+    var isRecorderWindowVisible: Bool = false
+    var isMenuBarPopoverVisible: Bool = false
+    var livePreviewRefreshTask: Task<Void, Never>?
     var durationTimerTask: Task<Void, Never>?
     var startRecordingTask: Task<ProjectPackage?, Never>?
     var recordingPackage: ProjectPackage?

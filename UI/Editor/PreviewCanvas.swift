@@ -73,6 +73,7 @@ struct PreviewCanvas: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(inset)
+            .background(Color.black.opacity(0.035))
         }
     }
 
@@ -130,7 +131,9 @@ struct PreviewCanvas: View {
                             .font(.system(size: 11, weight: .semibold))
                         Text(layoutTitle)
                             .font(.system(size: tokens.type.caption, weight: .semibold))
+                            .lineLimit(1)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(tokens.palette.textPrimary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -148,6 +151,7 @@ struct PreviewCanvas: View {
                         Text(String(format: "%.1f×", zoom.scale))
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(tokens.palette.warning)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
@@ -156,10 +160,11 @@ struct PreviewCanvas: View {
                     .overlay(Capsule().stroke(tokens.palette.warning.opacity(0.32), lineWidth: 0.75))
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Spacer(minLength: 8)
 
             HStack(spacing: tokens.spacing.xs) {
-                StudioIconButton(systemImage: "gobackward.5", size: 26, helpText: "后退 5 秒") {
+                StudioIconButton(systemImage: "gobackward.5", size: 30, helpText: "后退 5 秒") {
                     model.playheadUs -= 5_000_000
                 }
 
@@ -167,22 +172,22 @@ struct PreviewCanvas: View {
                     isPlaying.toggle()
                 } label: {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(Color.white)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 36, height: 36)
                         .background(tokens.palette.accent)
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help(isPlaying ? "暂停 (Space)" : "播放 (Space)")
 
-                StudioIconButton(systemImage: "goforward.5", size: 26, helpText: "前进 5 秒") {
+                StudioIconButton(systemImage: "goforward.5", size: 30, helpText: "前进 5 秒") {
                     model.playheadUs += 5_000_000
                 }
 
                 StudioIconButton(
                     systemImage: "scope",
-                    size: 26,
+                    size: 30,
                     isActive: model.isPickingZoomTarget,
                     helpText: model.isPickingZoomTarget ? "取消画面焦点拾取" : "点击画面设置缩放焦点"
                 ) {
@@ -191,13 +196,15 @@ struct PreviewCanvas: View {
 
                 StudioIconButton(
                     systemImage: model.isAudioMuted ? "speaker.slash" : "speaker.wave.2",
-                    size: 26,
+                    size: 30,
                     isActive: model.isAudioMuted,
                     helpText: model.isAudioMuted ? "取消静音" : "预览静音"
                 ) {
                     model.toggleAudioMute()
                 }
             }
+
+            Spacer(minLength: 8)
 
             HStack(spacing: 3) {
                 Text(Timecode.string(us: model.playheadUs))
@@ -207,16 +214,17 @@ struct PreviewCanvas: View {
                 Text(Timecode.string(us: model.project.sourceDurationUs))
                     .foregroundStyle(tokens.palette.textSecondary)
             }
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .font(.system(size: tokens.type.caption, weight: .medium, design: .monospaced))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(tokens.palette.controlBackground)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(tokens.palette.border, lineWidth: 0.75))
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, tokens.spacing.m)
-        .frame(height: 44)
+        .frame(height: 52)
         .background(tokens.palette.chromeBackground)
     }
 

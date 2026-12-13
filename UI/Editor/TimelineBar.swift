@@ -11,10 +11,10 @@ struct TimelineBar: View {
     @State private var zoomDragOriginRanges: [String: (startUs: Int64, endUs: Int64)] = [:]
     @State private var zoomDragOriginTimelines: [String: Timeline] = [:]
 
-    private let headerWidth: CGFloat = 92
-    private let rulerHeight: CGFloat = 24
-    private let segmentLaneHeight: CGFloat = 54
-    private let zoomLaneHeight: CGFloat = 34
+    private let headerWidth: CGFloat = 112
+    private let rulerHeight: CGFloat = 26
+    private let segmentLaneHeight: CGFloat = 72
+    private let zoomLaneHeight: CGFloat = 40
 
     init(model: EditorModel) {
         self.model = model
@@ -36,26 +36,32 @@ struct TimelineBar: View {
     // MARK: - 左侧轨道头
 
     private var trackHeaders: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(Timecode.string(us: model.playheadUs))
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(tokens.palette.recording)
                 .frame(height: rulerHeight, alignment: .leading)
 
-            HStack(spacing: 4) {
-                Image(systemName: "film")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(tokens.palette.accent)
-                Text("画面")
-                    .font(.system(size: tokens.type.caption, weight: .semibold))
-                    .foregroundStyle(tokens.palette.textSecondary)
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: "film")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(tokens.palette.accent)
+                    Text("画面轨")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(tokens.palette.textPrimary)
+                }
                 Button {
                     model.splitSegmentAtPlayhead()
                 } label: {
-                    Image(systemName: "scissors")
-                        .font(.system(size: 10, weight: .semibold))
+                    Label("切分", systemImage: "scissors")
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(tokens.palette.textSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(tokens.palette.controlBackground)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(tokens.palette.border, lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
                 .help("在播放头处切开片段")
@@ -64,25 +70,29 @@ struct TimelineBar: View {
 
             HStack(spacing: 4) {
                 Image(systemName: "plus.magnifyingglass")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(tokens.palette.warning)
                 Text("缩放")
-                    .font(.system(size: tokens.type.caption, weight: .semibold))
-                    .foregroundStyle(tokens.palette.textSecondary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(tokens.palette.textPrimary)
                 Spacer(minLength: 0)
                 Button {
                     model.addZoomAtPlayhead()
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(tokens.palette.textSecondary)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(tokens.palette.textPrimary)
+                        .frame(width: 22, height: 22)
+                        .background(tokens.palette.controlBackground)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(tokens.palette.border, lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
                 .help("在播放头处新增自动缩放")
             }
             .frame(height: zoomLaneHeight, alignment: .leading)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxHeight: .infinity, alignment: .topLeading)
     }
@@ -97,7 +107,7 @@ struct TimelineBar: View {
             let playheadX = x(model.playheadUs, width: width, duration: duration)
 
             ZStack(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     ruler(width: width, duration: duration)
                     segmentLane(width: width, duration: duration)
                     zoomLane(width: width, duration: duration)

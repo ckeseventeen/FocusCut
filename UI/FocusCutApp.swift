@@ -34,7 +34,7 @@ struct FocusCutApp: App {
                     NSApp.activate(ignoringOtherApps: true)
                 }
         }
-        .defaultSize(width: 1240, height: 800)
+        .defaultSize(width: 1440, height: 900)
         .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -79,15 +79,18 @@ struct FocusCutApp: App {
             }
         }
 
-        Window("录制设置", id: "recorder") {
-            MenuBarRecorderView(model: bridge.recorderModel)
+        Window("录制控制台", id: "recorder") {
+            MenuBarRecorderView(model: bridge.recorderModel, isStandaloneWindow: true)
                 .environment(\.designTokens, tokens)
                 .onAppear {
-                    bridge.refreshHardwareAndPermissions()
+                    bridge.setRecorderWindowVisible(true)
+                }
+                .onDisappear {
+                    bridge.setRecorderWindowVisible(false)
                 }
         }
-        .defaultSize(width: tokens.metrics.menuBarWidth, height: 560)
-        .windowResizability(.contentSize)
+        .defaultSize(width: 820, height: 640)
+        .windowResizability(.automatic)
 
         MenuBarExtra("FocusCut", systemImage: menuBarSymbolName) {
             MenuBarExtraContent(
@@ -104,7 +107,10 @@ struct FocusCutApp: App {
             .environment(\.designTokens, tokens)
             .onAppear {
                 wireNavigationCallbacks()
-                bridge.refreshHardwareAndPermissions()
+                bridge.setMenuBarPopoverVisible(true)
+            }
+            .onDisappear {
+                bridge.setMenuBarPopoverVisible(false)
             }
         }
         .menuBarExtraStyle(.window)

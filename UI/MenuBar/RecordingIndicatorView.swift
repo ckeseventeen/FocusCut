@@ -3,14 +3,21 @@ import SwiftUI
 /// 录制状态及暂停、继续、停止操作（自适应卡片，适配 MenuBarExtra 与独立窗口及离屏截图）。
 struct RecordingIndicatorView: View {
 
+    @Environment(\.isOffscreenShot) private var isOffscreenShot
     let model: RecorderModel
+    var showsLivePreview: Bool = true
 
-    init(model: RecorderModel) {
+    init(model: RecorderModel, showsLivePreview: Bool = true) {
         self.model = model
+        self.showsLivePreview = showsLivePreview
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if showsLivePreview && !isOffscreenShot {
+                LiveCompositionPreviewCanvas(model: model, allowManualRefresh: false)
+            }
+
             Card(padding: 12) {
                 VStack(spacing: 8) {
                     Label(statusTitle, systemImage: statusSymbol)

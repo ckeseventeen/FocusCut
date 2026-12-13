@@ -77,10 +77,14 @@ public struct Style: Codable, Equatable, Sendable {
     public var clickEffectEnabled: Bool
     /// 是否在画布上叠加键盘快捷键角标（缺省向后兼容默认为 false）。
     public var keystrokeOverlayEnabled: Bool
-    /// 人像画中画位置（`bottom_right` / `bottom_left` / `top_right` / `top_left`，缺省向后兼容右下）。
+    /// 人像画中画位置（`top_left` / `top_right` / `center_left` / `center_right` / `bottom_left` / `bottom_right`，缺省右下）。
     public var portraitCorner: String
-    /// 人像画中画相对画布高度比例（0.12–0.38，缺省 0.22）。
+    /// 人像画中画相对画布高度比例（0.15–0.60，缺省 0.28）。
     public var portraitScale: Double
+    /// 人像画中画外框形状（`circle` / `rounded_rect` / `rectangle`，缺省 `circle`）。
+    public var portraitShape: String
+    /// 是否水平镜像翻转摄像头人像（缺省 false）。
+    public var portraitMirrored: Bool
     /// 麦克风音量倍乘（0.0–1.5，缺省 1.0）。
     public var micVolume: Double
     /// 系统内录 / 视频原声音量倍乘（0.0–1.5，缺省 1.0）。
@@ -101,6 +105,8 @@ public struct Style: Codable, Equatable, Sendable {
         keystrokeOverlayEnabled: Bool = false,
         portraitCorner: String = "bottom_right",
         portraitScale: Double = AppConstants.portraitDefaultScale,
+        portraitShape: String = "circle",
+        portraitMirrored: Bool = false,
         micVolume: Double = 1.0,
         systemAudioVolume: Double = 1.0,
         micMuted: Bool = false,
@@ -116,6 +122,8 @@ public struct Style: Codable, Equatable, Sendable {
         self.keystrokeOverlayEnabled = keystrokeOverlayEnabled
         self.portraitCorner = portraitCorner
         self.portraitScale = portraitScale
+        self.portraitShape = portraitShape
+        self.portraitMirrored = portraitMirrored
         self.micVolume = micVolume
         self.systemAudioVolume = systemAudioVolume
         self.micMuted = micMuted
@@ -125,7 +133,8 @@ public struct Style: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case wallpaper, paddingPx, cornerRadiusPx, portraitMode, iosBezelEnabled
         case cursorEnabled, clickEffectEnabled, keystrokeOverlayEnabled
-        case portraitCorner, portraitScale, micVolume, systemAudioVolume, micMuted, systemAudioMuted
+        case portraitCorner, portraitScale, portraitShape, portraitMirrored
+        case micVolume, systemAudioVolume, micMuted, systemAudioMuted
     }
 
     public init(from decoder: Decoder) throws {
@@ -140,6 +149,8 @@ public struct Style: Codable, Equatable, Sendable {
         keystrokeOverlayEnabled = try container.decodeIfPresent(Bool.self, forKey: .keystrokeOverlayEnabled) ?? false
         portraitCorner = try container.decodeIfPresent(String.self, forKey: .portraitCorner) ?? "bottom_right"
         portraitScale = try container.decodeIfPresent(Double.self, forKey: .portraitScale) ?? AppConstants.portraitDefaultScale
+        portraitShape = try container.decodeIfPresent(String.self, forKey: .portraitShape) ?? "circle"
+        portraitMirrored = try container.decodeIfPresent(Bool.self, forKey: .portraitMirrored) ?? false
         micVolume = try container.decodeIfPresent(Double.self, forKey: .micVolume) ?? 1.0
         systemAudioVolume = try container.decodeIfPresent(Double.self, forKey: .systemAudioVolume) ?? 1.0
         micMuted = try container.decodeIfPresent(Bool.self, forKey: .micMuted) ?? false
