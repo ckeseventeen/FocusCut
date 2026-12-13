@@ -41,6 +41,10 @@ derived/
 .venv/
 __pycache__/
 
+# 内部 AI 工作流状态与启动引导文件（仅本地保留）
+.vibe/
+README_START.md
+
 # 系统与编辑器
 .DS_Store
 ._*
