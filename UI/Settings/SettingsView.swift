@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// macOS 原生设置窗口（`⌘,`：AI 接口与系统钥匙串 API Key、工程存储路径与快捷键说明）。
+/// macOS 原生设置窗口（`⌘,`：AI 接口与系统钥匙串 API Key、语音转写语言与 Whisper CLI、工程目录与快捷键）。
 struct SettingsView: View {
 
     @Bindable var model: LLMSettingsModel
@@ -14,12 +14,17 @@ struct SettingsView: View {
                     Label("AI 模型", systemImage: "sparkles")
                 }
 
+            transcriptionTab
+                .tabItem {
+                    Label("语音转写", systemImage: "waveform")
+                }
+
             generalTab
                 .tabItem {
                     Label("通用与快捷键", systemImage: "gearshape")
                 }
         }
-        .frame(width: 480, height: 320)
+        .frame(width: 500, height: 340)
     }
 
     private var aiSettingsTab: some View {
@@ -48,33 +53,76 @@ struct SettingsView: View {
                     Spacer()
 
                     if model.hasSavedAPIKey {
-                        Button("清除密钥", role: .destructive) {
-                            model.clearKey()
-                        }
-                        .buttonStyle(.bordered)
+                        Button("清除密钥", role: .destructive) { model.clearKey() }
+                            .buttonStyle(.bordered)
                     }
 
-                    Button("保存设置") {
-                        model.save()
-                    }
-                    .buttonStyle(.borderedProminent)
+                    Button("保存设置") { model.save() }
+                        .buttonStyle(.borderedProminent)
                 }
             }
 
-            if let message = model.statusMessage {
-                Section {
-                    Label(message, systemImage: model.isStatusError ? "exclamationmark.triangle" : "checkmark.circle")
-                        .foregroundStyle(model.isStatusError ? Color.red : Color.green)
-                }
-            }
+            statusBanner
 
             Section("隐私说明") {
-                Text("API Key 仅存入 macOS 系统钥匙串，不会写入工程包或配置文件。点击「AI 粗剪」前会再次确认，仅发送纯文本逐字稿，绝不上传音视频素材。")
+                Text("API Key 仅存入 macOS 系统钥匙串，不会写入工程包或配置文件。点击「AI 粗剪」前会再次确认，仅发送纯文本逐字稿。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var transcriptionTab: some View {
+        Form {
+            Section("识别语言") {
+                Picker("语音识别语言", selection: $model.transcriptionLanguage) {
+                    Text("自动检测 / 系统语言").tag("auto")
+                    Text("简体中文 (zh-CN)").tag("zh-CN")
+                    Text("English (en-US)").tag("en-US")
+                    Text("日本語 (ja-JP)").tag("ja-JP")
+                }
+                .onChange(of: model.transcriptionLanguage) { _, _ in
+                    model.saveTranscription()
+                }
+            }
+
+            Section("本地 Whisper CLI 加速（可选）") {
+                HStack {
+                    TextField("whisper-cli 路径（留空自动探测）", text: $model.whisperBinaryPath)
+                        .textFieldStyle(.roundedBorder)
+                    Button("浏览…") { model.browseWhisperBinary() }
+                }
+
+                HStack {
+                    TextField("模型文件 .bin 路径（留空自动探测）", text: $model.whisperModelPath)
+                        .textFieldStyle(.roundedBorder)
+                    Button("浏览…") { model.browseWhisperModel() }
+                }
+
+                HStack {
+                    Text("优先使用本地 Whisper CLI，未配置时回退 macOS 离线语音识别。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("保存转写设置") { model.saveTranscription() }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+
+            statusBanner
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var statusBanner: some View {
+        if let message = model.statusMessage {
+            Section {
+                Label(message, systemImage: model.isStatusError ? "exclamationmark.triangle" : "checkmark.circle")
+                    .foregroundStyle(model.isStatusError ? Color.red : Color.green)
+            }
+        }
     }
 
     private var generalTab: some View {

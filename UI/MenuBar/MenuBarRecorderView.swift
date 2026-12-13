@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// 菜单栏录制器弹窗与独立录制窗口：使用紧凑自适应的原生分组卡片、复选框和标准按钮。
+/// 菜单栏与独立「录制设置」窗口共享的录制器面板：支持多设备选择、窗口范围/排除、画质、预估时长与磁盘预警放行。
 struct MenuBarRecorderView: View {
 
     @Environment(\.designTokens) private var tokens
+    @Environment(\.isOffscreenShot) private var isOffscreenShot
     let model: RecorderModel
 
     init(model: RecorderModel) {
@@ -11,7 +12,7 @@ struct MenuBarRecorderView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("FocusCut", systemImage: "record.circle")
                     .font(.headline)
@@ -23,8 +24,13 @@ struct MenuBarRecorderView: View {
 
             if model.phase.isActiveSession {
                 RecordingIndicatorView(model: model)
-            } else {
+            } else if isOffscreenShot {
                 idleContent
+            } else {
+                ScrollView {
+                    idleContent
+                }
+                .frame(maxHeight: 540)
             }
         }
         .padding(tokens.spacing.panelPadding)
@@ -32,7 +38,7 @@ struct MenuBarRecorderView: View {
     }
 
     private var idleContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("采集源")
@@ -56,29 +62,39 @@ struct MenuBarRecorderView: View {
                 }
             }
 
+            if !isOffscreenShot {
+                recordingOptionsCard
+            }
+
             Card(padding: 8) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Label("磁盘预检", systemImage: "internaldrive")
+                        Label("磁盘预检（按 \(model.preflightDurationMinutes) 分钟）", systemImage: "internaldrive")
                             .font(.caption.weight(.semibold))
                         Spacer()
                         Text(diskSummaryText)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(isDiskInsufficient ? Color.red : Color.secondary)
                     }
-                    ProgressBar(
-                        fraction: diskUseFraction,
-                        tint: isDiskInsufficient ? .red : nil
-                    )
+                    ProgressBar(fraction: diskUseFraction, tint: isDiskInsufficient ? .red : nil)
                 }
             }
 
             if case .blocked(let reason) = model.phase {
+                let showBypass = {
+                    if case .diskInsufficient = reason { return model.canBypassDiskWarning }
+                    return false
+                }()
                 InlineNotice(
                     kind: .danger,
                     message: blockedMessage(reason),
-                    actionTitle: "重新选择",
-                    action: { model.dismissBlock() }
+                    actionTitle: showBypass ? "仍要开始录制" : "重新选择",
+                    action: {
+                        if showBypass { model.startBypassingDiskWarning() }
+                        else { model.dismissBlock() }
+                    },
+                    secondaryActionTitle: showBypass ? "取消" : nil,
+                    secondaryAction: { model.dismissBlock() }
                 )
             }
 
@@ -97,13 +113,6 @@ struct MenuBarRecorderView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-
-                if model.selectedWindowID != nil || !model.excludedWindowIDs.isEmpty {
-                    Text(model.scopeSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
             }
 
             Text("停止 ⌘⇧2 · 缩放打点 ⌥⌘Z")
@@ -113,32 +122,108 @@ struct MenuBarRecorderView: View {
         }
     }
 
-    @ViewBuilder
-    private func sourceControl(_ source: RecorderModel.Source) -> some View {
-        Toggle(isOn: Binding(
-            get: { source.isSelected },
-            set: { selected in
-                if selected != source.isSelected {
-                    model.toggle(source.id)
+    private var recordingOptionsCard: some View {
+        Card(padding: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("工程名称（留空自动按时间命名）", text: Bindable(model).projectNameDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption)
+
+                HStack {
+                    Text("录制规格").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("", selection: Bindable(model).recordingQuality) {
+                        ForEach(RecordingQuality.allCases) { q in
+                            Text(q.title).tag(q)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+
+                    Picker("", selection: Bindable(model).preflightDurationMinutes) {
+                        ForEach([5, 10, 15, 30, 60], id: \.self) { m in
+                            Text("预估 \(m)m").tag(m)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
                 }
-            }
-        )) {
-            HStack(spacing: 8) {
-                Image(systemName: source.kind.systemImage)
-                    .foregroundStyle(source.isSelected ? Color.accentColor : Color.secondary)
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(source.kind.title)
-                        .font(.callout.weight(.medium))
-                    Text(source.unavailableReason ?? source.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+
+                if !model.availableWindows.isEmpty {
+                    HStack {
+                        Text("画面范围").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Menu(model.selectedWindowTitle ?? "主显示器全屏") {
+                            Button("主显示器全屏") { model.selectCaptureWindow(id: nil, title: nil) }
+                            Divider()
+                            ForEach(model.availableWindows.prefix(12)) { win in
+                                Button("\(win.appName) - \(win.title)") {
+                                    model.selectCaptureWindow(id: win.id, title: win.title)
+                                }
+                            }
+                        }
+                        .controlSize(.small)
+
+                        Menu("排除(\(model.excludedWindowIDs.count))") {
+                            ForEach(model.availableWindows.prefix(12)) { win in
+                                let excluded = model.excludedWindowIDs.contains(win.id)
+                                Button("\(excluded ? "✓ " : "")\(win.appName) - \(win.title)") {
+                                    model.toggleExcludedWindow(win.id)
+                                }
+                            }
+                        }
+                        .controlSize(.small)
+                    }
                 }
+
+                Toggle("录制结束后自动离线语音转写", isOn: Bindable(model).autoTranscribeAfterRecording)
+                    .font(.caption)
+                    .toggleStyle(.checkbox)
             }
         }
-        .toggleStyle(.checkbox)
-        .disabled(!source.isSelectable)
+    }
+
+    @ViewBuilder
+    private func sourceControl(_ source: RecorderModel.Source) -> some View {
+        let choices = model.deviceChoices(for: source.kind)
+
+        HStack(spacing: 6) {
+            Toggle(isOn: Binding(
+                get: { source.isSelected },
+                set: { selected in
+                    if selected != source.isSelected { model.toggle(source.id) }
+                }
+            )) {
+                HStack(spacing: 8) {
+                    Image(systemName: source.kind.systemImage)
+                        .foregroundStyle(source.isSelected ? Color.accentColor : Color.secondary)
+                        .frame(width: 16)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(source.kind.title).font(.callout.weight(.medium))
+                        Text(source.unavailableReason ?? source.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .toggleStyle(.checkbox)
+            .disabled(!source.isSelectable)
+
+            Spacer(minLength: 4)
+
+            if !isOffscreenShot && choices.count > 1 && source.isSelectable {
+                Menu("切换") {
+                    ForEach(choices) { choice in
+                        let isCurrent = model.selectedDeviceID(for: source.kind) == choice.id
+                        Button("\(isCurrent ? "✓ " : "")\(choice.name)") {
+                            model.selectDevice(id: choice.id, for: source.kind)
+                        }
+                    }
+                }
+                .controlSize(.mini)
+            }
+        }
 
         let permission = source.kind.requiredPermission
         if source.isSelected, model.permissions.status(of: permission) != .granted {
@@ -150,8 +235,7 @@ struct MenuBarRecorderView: View {
             )
         }
 
-        if source.isSelected,
-           source.kind == .macScreen,
+        if source.isSelected, source.kind == .macScreen,
            model.permissions.status(of: .accessibility) != .granted {
             PermissionNoticeView(
                 kind: .accessibility,
@@ -203,8 +287,7 @@ struct MenuBarRecorderView: View {
         switch model.phase {
         case .idle: .secondary
         case .preflight: .accentColor
-        case .blocked: .red
-        case .recording: .red
+        case .blocked, .recording: .red
         case .paused: .orange
         case .finalizing: .accentColor
         }
@@ -212,14 +295,11 @@ struct MenuBarRecorderView: View {
 
     private func blockedMessage(_ reason: RecorderModel.BlockReason) -> String {
         switch reason {
-        case .noSourceSelected:
-            "至少选择一个画面源才能开始录制"
-        case .permissionDenied(let kind):
-            "\(kind.deniedHint)。\(kind.alternative)"
+        case .noSourceSelected: return "至少选择一个画面源才能开始录制"
+        case .permissionDenied(let kind): return "\(kind.deniedHint)。\(kind.alternative)"
         case .diskInsufficient(let required, let available):
-            "磁盘空间不足：需要 \(Timecode.bytes(required))，可用 \(Timecode.bytes(available))"
-        case .message(let text):
-            text
+            return "按 \(model.preflightDurationMinutes) 分钟预估需 \(Timecode.bytes(required))，当前可用 \(Timecode.bytes(available))"
+        case .message(let text): return text
         }
     }
 }

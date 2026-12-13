@@ -1,11 +1,10 @@
 import Foundation
 
-/// 导出面板的状态（ui.md §2「导出面板」+ B5 GIF / FCPXML 支持）。
+/// 导出面板的状态（支持输出规格、保存位置另存为、进度与失败重试）。
 @MainActor
 @Observable
 final class ExportModel {
 
-    /// 导出规格。
     enum Spec: String, CaseIterable, Identifiable, Equatable {
         case hd1080
         case uhd4k60
@@ -31,9 +30,16 @@ final class ExportModel {
             case .fcpxml: return "FCP / DaVinci 时间线"
             }
         }
+
+        var fileExtension: String {
+            switch self {
+            case .hd1080, .uhd4k60: return "mp4"
+            case .gif: return "gif"
+            case .fcpxml: return "fcpxml"
+            }
+        }
     }
 
-    /// 导出阶段。
     enum Phase: Equatable {
         case idle
         case running(doneUs: Int64, totalUs: Int64, remainingUs: Int64)
@@ -49,17 +55,23 @@ final class ExportModel {
                 phase = .idle
                 outputFileURL = nil
             }
+            if let current = destinationURL {
+                destinationURL = current.deletingPathExtension().appendingPathExtension(spec.fileExtension)
+            }
         }
     }
+    var destinationURL: URL?
     private(set) var phase: Phase = .idle
     private(set) var outputFileURL: URL?
 
     var onStartExport: ((Spec) -> Void)?
     var onCancelExport: (() -> Void)?
     var onRevealOutput: ((URL) -> Void)?
+    var onChooseDestination: ((Spec) -> Void)?
 
-    init(timelineDurationUs: Int64) {
+    init(timelineDurationUs: Int64, destinationURL: URL? = nil) {
         self.timelineDurationUs = timelineDurationUs
+        self.destinationURL = destinationURL
     }
 
     var estimatedBytes: Int64 {
@@ -78,8 +90,24 @@ final class ExportModel {
         return false
     }
 
-    func updateTimelineDuration(_ us: Int64) {
-        timelineDurationUs = max(0, us)
+    var destinationDisplayPath: String {
+        guard let destinationURL else { return "工程包 derived 目录" }
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        if let desktop, destinationURL.deletingLastPathComponent().standardizedFileURL == desktop.standardizedFileURL {
+            return "桌面 / \(destinationURL.lastPathComponent)"
+        }
+        return destinationURL.lastPathComponent
+    }
+
+    func updateTimelineDuration(_ us: Int64) { timelineDurationUs = max(0, us) }
+
+    func chooseDestination() {
+        guard !isRunning else { return }
+        onChooseDestination?(spec)
+    }
+
+    func updateDestinationURL(_ url: URL) {
+        destinationURL = url
     }
 
     func start() {
@@ -95,9 +123,7 @@ final class ExportModel {
         phase = .idle
     }
 
-    func retry() {
-        start()
-    }
+    func retry() { start() }
 
     func revealOutput() {
         guard let outputFileURL else { return }
@@ -113,9 +139,7 @@ final class ExportModel {
         )
     }
 
-    func markFailed(reason: String) {
-        phase = .failed(reason)
-    }
+    func markFailed(reason: String) { phase = .failed(reason) }
 
     func markFinished(outputURL: URL? = nil) {
         outputFileURL = outputURL

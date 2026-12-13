@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import CoreGraphics
+import UniformTypeIdentifiers
 
 extension AppRuntimeBridge {
 
@@ -21,13 +22,19 @@ extension AppRuntimeBridge {
             self?.runLLMRoughCut()
         }
         editorModel.onPlayheadOrStyleChanged = { [weak self] in
-            self?.schedulePreviewRender()
-            if let self {
-                self.exportModel.updateTimelineDuration(self.editorModel.timelineDurationUs)
-            }
+            guard let self else { return }
+            self.schedulePreviewRender()
+            self.previewAudioPlayer.updateMix(style: self.editorModel.style, globalMuted: self.isPreviewMuted)
+            self.exportModel.updateTimelineDuration(self.editorModel.timelineDurationUs)
+        }
+        editorModel.onMixChanged = { [weak self] style, globalMuted in
+            guard let self else { return }
+            self.isPreviewMuted = globalMuted
+            self.previewAudioPlayer.updateMix(style: style, globalMuted: globalMuted)
         }
         editorModel.onPlaybackChanged = { [weak self] isPlaying, sourceUs in
             guard let self else { return }
+            self.previewAudioPlayer.updateMix(style: self.editorModel.style, globalMuted: self.isPreviewMuted)
             if isPlaying && !self.isPreviewMuted {
                 self.previewAudioPlayer.play(fromSourceUs: sourceUs)
             } else {
@@ -41,6 +48,7 @@ extension AppRuntimeBridge {
         editorModel.onToggleMute = { [weak self] muted in
             guard let self else { return }
             self.isPreviewMuted = muted
+            self.previewAudioPlayer.updateMix(style: self.editorModel.style, globalMuted: muted)
             if muted {
                 self.previewAudioPlayer.pause()
             }
@@ -58,9 +66,46 @@ extension AppRuntimeBridge {
         exportModel.onRevealOutput = { url in
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
+        exportModel.onChooseDestination = { [weak self] spec in
+            self?.chooseExportDestination(for: spec)
+        }
     }
 
-    /// 合并调度离屏预览渲染：运行在后台 `PreviewRenderWorker` 上，播放时不粗暴取消在途帧导致预览饿死。
+    func defaultExportURL(for package: ProjectPackage, spec: ExportModel.Spec) -> URL {
+        let baseName = package.root.deletingPathExtension().lastPathComponent
+        let suffix = spec == .uhd4k60 ? "_4k" : (spec == .hd1080 ? "_1080p" : "")
+        let filename = "\(baseName)\(suffix).\(spec.fileExtension)"
+        if let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first,
+           FileManager.default.isWritableFile(atPath: desktop.path) {
+            return desktop.appendingPathComponent(filename)
+        }
+        return package.derivedDirectory.appendingPathComponent(filename)
+    }
+
+    func chooseExportDestination(for spec: ExportModel.Spec) {
+        let panel = NSSavePanel()
+        panel.title = "选择成片保存位置"
+        panel.prompt = "保存"
+        if let current = exportModel.destinationURL {
+            panel.directoryURL = current.deletingLastPathComponent()
+            panel.nameFieldStringValue = current.lastPathComponent
+        } else if let pkg = editingPackage {
+            let suggestion = defaultExportURL(for: pkg, spec: spec)
+            panel.directoryURL = suggestion.deletingLastPathComponent()
+            panel.nameFieldStringValue = suggestion.lastPathComponent
+        }
+        if let type = UTType(filenameExtension: spec.fileExtension) {
+            panel.allowedContentTypes = [type]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let pkg = editingPackage,
+           (try? ExportService.validateOutputURL(url, package: pkg)) == nil {
+            exportModel.markFailed(reason: "禁止保存到工程包只读 media/ 目录，请选择其他位置")
+            return
+        }
+        exportModel.updateDestinationURL(url)
+    }
+
     func schedulePreviewRender() {
         guard let pkg = editingPackage else {
             pendingPreviewRequest = nil
@@ -83,9 +128,7 @@ extension AppRuntimeBridge {
         previewRenderTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.previewGeneration == generation {
-                    self.previewRenderTask = nil
-                }
+                if self.previewGeneration == generation { self.previewRenderTask = nil }
             }
             while !Task.isCancelled && self.previewGeneration == generation {
                 guard let next = self.pendingPreviewRequest else { break }
@@ -97,27 +140,27 @@ extension AppRuntimeBridge {
         }
     }
 
-    private func runTranscription() {
+    func runTranscription() {
         guard let pkg = editingPackage else {
             editorModel.finishTranscribing()
             return
         }
         transcriptionGeneration &+= 1
         let generation = transcriptionGeneration
+        let language = llmSettingsModel.transcriptionLanguage
         transcriptionTask?.cancel()
         editorModel.startTranscribing()
 
         transcriptionTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.transcriptionGeneration == generation {
-                    self.transcriptionTask = nil
-                }
+                if self.transcriptionGeneration == generation { self.transcriptionTask = nil }
             }
             do {
-                _ = try await TranscriptionService.transcribe(
+                let summary = try await TranscriptionService.transcribe(
                     package: pkg,
-                    engine: .auto
+                    engine: .auto,
+                    language: language
                 ) { [weak self] doneUs, _ in
                     Task { @MainActor [weak self] in
                         guard let self, self.transcriptionGeneration == generation else { return }
@@ -128,6 +171,11 @@ extension AppRuntimeBridge {
                 let loaded = try pkg.loadTranscript()
                 self.editorModel.replaceTranscript(loaded)
                 self.editorModel.finishTranscribing()
+                if loaded.words.isEmpty && summary.engine == TranscriptionEngine.silenceFallback.rawValue {
+                    self.editorModel.reportPipelineError(
+                        "仅提取了静音停顿（0 词）：未检测到 Whisper CLI 或离线语音识别授权，请在「设置 → 语音转写」配置。"
+                    )
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -140,10 +188,15 @@ extension AppRuntimeBridge {
     private func runOfflineSilenceCut() {
         if let pkg = editingPackage {
             do {
-                _ = try RoughCutService.runOfflineSilenceCut(package: pkg)
+                let report = try RoughCutService.runOfflineSilenceCut(package: pkg)
                 let decoded = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
                 editorModel.replaceTimelineFromDisk(decoded)
                 schedulePreviewRender()
+                if report.cutCount == 0 {
+                    editorModel.reportPipelineError("未检测到超过 0.9 秒的长停顿，时间线保持不变")
+                } else {
+                    editorModel.clearPipelineMessage()
+                }
             } catch {
                 editorModel.reportPipelineError(error.localizedDescription)
             }
@@ -168,9 +221,7 @@ extension AppRuntimeBridge {
         llmRoughCutTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.llmRoughCutGeneration == generation {
-                    self.llmRoughCutTask = nil
-                }
+                if self.llmRoughCutGeneration == generation { self.llmRoughCutTask = nil }
             }
             do {
                 _ = try await RoughCutService.runLLMRoughCut(package: pkg, provider: client)
@@ -208,18 +259,18 @@ extension AppRuntimeBridge {
         case .gif: .gif
         case .fcpxml: .fcpxml
         }
+        let targetURL = exportModel.destinationURL ?? defaultExportURL(for: pkg, spec: spec)
 
         exportTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.exportGeneration == generation {
-                    self.exportTask = nil
-                }
+                if self.exportGeneration == generation { self.exportTask = nil }
             }
             do {
                 let report = try await ExportService.export(
                     package: pkg,
-                    preset: preset
+                    preset: preset,
+                    outputURL: targetURL
                 ) { [weak self] doneUs, _, remainingUs in
                     Task { @MainActor [weak self] in
                         guard let self, self.exportGeneration == generation else { return }

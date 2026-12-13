@@ -194,8 +194,13 @@ public enum FrameCanvasRenderer {
         cg.clip()
 
         let zoomedRect = applyZoom(zoom, to: contentRect)
+        let hasVisualTrack = project.tracks.contains {
+            $0.type == .macScreen || $0.type == .iosScreen || $0.type == .camera
+        }
         if let primaryImage {
             FrameCanvasPrimitives.drawCGImageFlipped(primaryImage, in: zoomedRect, cg: cg)
+        } else if !hasVisualTrack {
+            FrameCanvasPrimitives.drawAudioOnlyCard(in: zoomedRect, sourceUs: sourceUs, cg: cg)
         } else {
             FrameCanvasPrimitives.drawSyntheticCodeScreen(in: zoomedRect, cg: cg, isIOS: layout == .iosShowcase)
         }
@@ -225,13 +230,17 @@ public enum FrameCanvasRenderer {
         }
 
         if layout == .macWithPip && project.style.portraitMode != "off" && project.tracks.contains(where: { $0.type == .camera }) {
-            let portraitSide = max(24, Int((outputSize.height * 0.22).rounded()))
+            let clampedScale = min(
+                max(project.style.portraitScale, AppConstants.portraitMinScale),
+                AppConstants.portraitMaxScale
+            )
+            let portraitSide = max(24, Int((outputSize.height * clampedScale).rounded()))
             let margin = outputSize.height * 0.055
-            let portraitRect = CGRect(
-                x: outputSize.width - CGFloat(portraitSide) - margin,
-                y: outputSize.height - CGFloat(portraitSide) - margin,
-                width: CGFloat(portraitSide),
-                height: CGFloat(portraitSide)
+            let portraitRect = portraitRect(
+                corner: project.style.portraitCorner,
+                side: CGFloat(portraitSide),
+                margin: margin,
+                outputSize: outputSize
             )
             if let cameraImage,
                let portraitCG = PortraitSegmenter.renderPortrait(
@@ -249,6 +258,26 @@ public enum FrameCanvasRenderer {
 
         if project.style.keystrokeOverlayEnabled, let combo = cursorState?.activeKeystroke {
             FrameCanvasPrimitives.drawKeystrokePill(combo: combo, canvasSize: outputSize, in: cg)
+        }
+    }
+
+    private static func portraitRect(
+        corner: String,
+        side: CGFloat,
+        margin: CGFloat,
+        outputSize: CGSize
+    ) -> CGRect {
+        let rightX = max(margin, outputSize.width - side - margin)
+        let bottomY = max(margin, outputSize.height - side - margin)
+        switch corner {
+        case "bottom_left":
+            return CGRect(x: margin, y: bottomY, width: side, height: side)
+        case "top_right":
+            return CGRect(x: rightX, y: margin, width: side, height: side)
+        case "top_left":
+            return CGRect(x: margin, y: margin, width: side, height: side)
+        default:
+            return CGRect(x: rightX, y: bottomY, width: side, height: side)
         }
     }
 

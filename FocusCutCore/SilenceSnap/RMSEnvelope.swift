@@ -95,4 +95,42 @@ public enum RMSEnvelope {
         guard rms > 0 else { return silenceFloorDbfs }
         return max(silenceFloorDbfs, 20.0 * log10(rms))
     }
+
+    /// 按固定桶数提取归一化波形振幅（`[0, 1]`，供时间轴展示真实声音波形）。
+    public static func waveformBins(wave: PCMWaveFile, binCount: Int = 200) -> [Float] {
+        guard binCount > 0, wave.frameCount > 0, wave.channels > 0, wave.fullScale > 0 else {
+            return []
+        }
+        let fullScale = Double(wave.fullScale)
+        let channels = wave.channels
+        let totalFrames = wave.frameCount
+        var bins = [Float]()
+        bins.reserveCapacity(binCount)
+
+        for bin in 0..<binCount {
+            let startFrame = bin * totalFrames / binCount
+            let endFrame = max(startFrame + 1, (bin + 1) * totalFrames / binCount)
+            let clampedEnd = min(totalFrames, endFrame)
+            guard startFrame < clampedEnd else {
+                bins.append(0)
+                continue
+            }
+            let step = max(1, (clampedEnd - startFrame) / 32)
+            var sumSq: Double = 0
+            var count = 0
+            var frame = startFrame
+            while frame < clampedEnd {
+                let sample = wave.samples[frame * channels]
+                let norm = Double(sample == Int32.min ? Int32.max : abs(sample)) / fullScale
+                sumSq += norm * norm
+                count += 1
+                frame += step
+            }
+            let rms = count > 0 ? sqrt(sumSq / Double(count)) : 0
+            // 平方根压缩人声动态范围，让小音量讲话在时间轴也能看得清，真静音保持为 0。
+            let compressed = rms > 0.0005 ? min(1.0, sqrt(rms)) : 0.0
+            bins.append(Float(compressed))
+        }
+        return bins
+    }
 }

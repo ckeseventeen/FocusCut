@@ -49,8 +49,21 @@ struct PreviewCanvas: View {
                     .clipShape(RoundedRectangle(cornerRadius: tokens.radii.card, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: tokens.radii.card, style: .continuous)
-                            .stroke(tokens.palette.border, lineWidth: 1)
+                            .stroke(
+                                model.isPickingZoomTarget ? tokens.palette.warning : tokens.palette.border,
+                                lineWidth: model.isPickingZoomTarget ? 2 : 1
+                            )
                     )
+                    .overlay {
+                        if model.isPickingZoomTarget {
+                            ZoomTargetPickerOverlay(
+                                canvas: canvas,
+                                currentTarget: model.previewZoom(atUs: model.playheadUs).target
+                            ) { point in
+                                model.setActiveZoomTarget(point: point)
+                            }
+                        }
+                    }
                     .shadow(
                         color: tokens.shadow.largeColor,
                         radius: tokens.shadow.largeRadius,
@@ -73,19 +86,27 @@ struct PreviewCanvas: View {
             ZStack {
                 WallpaperView(name: model.style.wallpaper, packageRoot: model.package?.root)
 
-                if model.currentLayout == .iosShowcase {
+                if isAudioOnlyProject {
+                    AudioOnlyPreviewCard(
+                        canvas: canvas,
+                        projectName: model.package?.root.deletingPathExtension().lastPathComponent ?? "纯音频工程",
+                        waveformBins: model.waveformBins,
+                        cornerFraction: cornerFraction,
+                        isCutAtPlayhead: model.timeline.segments.first(where: { $0.range.contains(model.playheadUs) })?.status == .cut
+                    )
+                } else if model.currentLayout == .iosShowcase {
                     iosStage(in: canvas)
                 } else {
                     macScreen(in: canvas)
                 }
 
                 if showsPortrait {
-                    portrait(in: canvas)
+                    PortraitPreviewBadge(canvas: canvas, style: model.style)
                 }
 
                 if model.style.keystrokeOverlayEnabled,
                    let combo = model.cursorState(atUs: model.playheadUs)?.activeKeystroke {
-                    keystrokeOverlay(combo: combo, canvas: canvas)
+                    KeystrokeOverlayBadge(combo: combo, canvas: canvas)
                 }
             }
         }
@@ -157,6 +178,15 @@ struct PreviewCanvas: View {
 
                 StudioIconButton(systemImage: "goforward.5", size: 26, helpText: "前进 5 秒") {
                     model.playheadUs += 5_000_000
+                }
+
+                StudioIconButton(
+                    systemImage: "scope",
+                    size: 26,
+                    isActive: model.isPickingZoomTarget,
+                    helpText: model.isPickingZoomTarget ? "取消画面焦点拾取" : "点击画面设置缩放焦点"
+                ) {
+                    model.isPickingZoomTarget.toggle()
                 }
 
                 StudioIconButton(
@@ -254,58 +284,13 @@ struct PreviewCanvas: View {
             .scaleEffect(zoom.scale, anchor: UnitPoint(x: zoom.target.x, y: zoom.target.y))
     }
 
-    private func portrait(in canvas: CGSize) -> some View {
-        let side = canvas.height * 0.23
-        let isBlur = model.style.portraitMode == PortraitModeOption.blurBackground.rawValue
-        return ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [Color(hex: 0x334155), Color(hex: 0x1E293B)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-            RadialGradient(
-                colors: [Color(hex: 0x60A5FA, opacity: isBlur ? 0.35 : 0.14), .clear],
-                center: .top,
-                startRadius: 2,
-                endRadius: side * 0.7
-            )
-            Image(systemName: "person.fill")
-                .font(.system(size: side * 0.44, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.88))
-        }
-        .frame(width: side, height: side)
-        .clipShape(Circle())
-        .overlay(
-            Circle().stroke(
-                isBlur ? tokens.palette.accent.opacity(0.75) : Color.white.opacity(0.85),
-                lineWidth: max(2, canvas.height * 0.008)
-            )
-        )
-        .shadow(color: Color.black.opacity(0.45), radius: 8, y: 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .padding(canvas.height * 0.055)
-    }
-
-    private func keystrokeOverlay(combo: String, canvas: CGSize) -> some View {
-        Text(combo)
-            .font(.system(size: max(12, canvas.height * 0.042), weight: .semibold, design: .monospaced))
-            .foregroundStyle(Color.white)
-            .padding(.horizontal, tokens.spacing.s)
-            .padding(.vertical, tokens.spacing.xxs)
-            .background(Color.black.opacity(0.78))
-            .clipShape(RoundedRectangle(cornerRadius: tokens.radii.control, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: tokens.radii.control, style: .continuous)
-                    .stroke(Color.white.opacity(0.18), lineWidth: 1)
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .padding(.bottom, canvas.height * 0.08)
-    }
-
     // MARK: - 派生状态
+
+    private var isAudioOnlyProject: Bool {
+        !model.project.tracks.isEmpty && !model.project.tracks.contains {
+            $0.type == .macScreen || $0.type == .iosScreen || $0.type == .camera
+        }
+    }
 
     private var showsPortrait: Bool {
         model.currentLayout == .macWithPip && model.style.portraitMode != PortraitModeOption.off.rawValue

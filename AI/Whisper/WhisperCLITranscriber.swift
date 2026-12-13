@@ -26,8 +26,16 @@ public struct WhisperCLITranscriber: AudioTranscriber {
 
     public init() {}
 
-    /// 探测本机可用的 Whisper 命令行二进制路径。
-    public static func locateBinary() -> URL? {
+    /// 探测本机可用的 Whisper 命令行二进制路径（UserDefaults 配置 > 环境变量 > Homebrew/usr/local）。
+    public static func locateBinary(customPath: String? = nil) -> URL? {
+        if let customPath, !customPath.isEmpty, FileManager.default.isExecutableFile(atPath: customPath) {
+            return URL(fileURLWithPath: customPath)
+        }
+        if let stored = UserDefaults.standard.string(forKey: AppConstants.whisperBinaryPathDefaultsKey),
+           !stored.isEmpty,
+           FileManager.default.isExecutableFile(atPath: stored) {
+            return URL(fileURLWithPath: stored)
+        }
         if let env = ProcessInfo.processInfo.environment["FOCUSCUT_WHISPER_BIN"],
            FileManager.default.isExecutableFile(atPath: env) {
             return URL(fileURLWithPath: env)
@@ -43,7 +51,15 @@ public struct WhisperCLITranscriber: AudioTranscriber {
         return nil
     }
 
-    public static func locateModel() -> URL? {
+    public static func locateModel(customPath: String? = nil) -> URL? {
+        if let customPath, !customPath.isEmpty, FileManager.default.fileExists(atPath: customPath) {
+            return URL(fileURLWithPath: customPath)
+        }
+        if let stored = UserDefaults.standard.string(forKey: AppConstants.whisperModelPathDefaultsKey),
+           !stored.isEmpty,
+           FileManager.default.fileExists(atPath: stored) {
+            return URL(fileURLWithPath: stored)
+        }
         if let env = ProcessInfo.processInfo.environment["FOCUSCUT_WHISPER_MODEL"],
            FileManager.default.fileExists(atPath: env) {
             return URL(fileURLWithPath: env)
@@ -93,10 +109,13 @@ public struct WhisperCLITranscriber: AudioTranscriber {
         let jsonURL = URL(fileURLWithPath: outBase.path + ".json")
         defer { try? FileManager.default.removeItem(at: jsonURL) }
 
+        let whisperLanguage = language == "auto"
+            ? "auto"
+            : (language.split(separator: "-").first.map(String.init) ?? language)
         let arguments = [
             "-m", modelURL.path,
             "-f", wavURL.path,
-            "-l", language.split(separator: "-").first.map(String.init) ?? language,
+            "-l", whisperLanguage,
             "-ojf",
             "-of", outBase.path
         ]
@@ -276,9 +295,10 @@ public enum TranscriptionService {
                 onProgress: onProgress
             )
         case .appleOnDevice:
+            let appleLocale = language == "auto" ? Locale.current.identifier : language
             transcript = try await OnDeviceSpeechTranscriber().transcribe(
                 package: package,
-                language: language,
+                language: appleLocale,
                 onProgress: onProgress
             )
         case .silenceFallback, .auto:

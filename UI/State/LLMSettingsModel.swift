@@ -1,30 +1,44 @@
 import Foundation
 
-/// 原生设置窗口状态（大模型接口地址 / 模型名 / 系统钥匙串 API Key 读写）。
-///
-/// API Key 仅通过桥接回调写入系统钥匙串，不写进 UserDefaults、仓库或工程包（D11）。
+/// 原生设置窗口状态（云端大模型配置 + 本地语音转写语言与 Whisper CLI 加速路径）。
 @MainActor
 @Observable
 final class LLMSettingsModel {
 
+    // 云端 LLM 配置（Key 存系统钥匙串，D11）
     var endpointURLString: String
     var modelName: String
     var apiKeyDraft: String = ""
     private(set) var hasSavedAPIKey: Bool
+
+    // 本地语音转写配置
+    var transcriptionLanguage: String
+    var whisperBinaryPath: String
+    var whisperModelPath: String
+
     private(set) var statusMessage: String?
     private(set) var isStatusError: Bool = false
 
     var onSave: ((_ endpoint: String, _ model: String, _ apiKeyDraft: String) -> Result<String, Error>)?
     var onClearKey: (() -> Result<String, Error>)?
+    var onSaveTranscription: ((_ language: String, _ binaryPath: String, _ modelPath: String) -> Result<String, Error>)?
+    var onBrowseWhisperBinary: (() -> String?)?
+    var onBrowseWhisperModel: (() -> String?)?
 
     init(
         endpointURLString: String = AppConstants.defaultLLMEndpoint,
         modelName: String = AppConstants.defaultLLMModel,
-        hasSavedAPIKey: Bool = false
+        hasSavedAPIKey: Bool = false,
+        transcriptionLanguage: String = "zh-CN",
+        whisperBinaryPath: String = "",
+        whisperModelPath: String = ""
     ) {
         self.endpointURLString = endpointURLString
         self.modelName = modelName
         self.hasSavedAPIKey = hasSavedAPIKey
+        self.transcriptionLanguage = transcriptionLanguage
+        self.whisperBinaryPath = whisperBinaryPath
+        self.whisperModelPath = whisperModelPath
     }
 
     func save() {
@@ -69,6 +83,43 @@ final class LLMSettingsModel {
         }
     }
 
+    func saveTranscription() {
+        let lang = transcriptionLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bin = whisperBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = whisperModelPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        transcriptionLanguage = lang.isEmpty ? "zh-CN" : lang
+        whisperBinaryPath = bin
+        whisperModelPath = model
+
+        guard let onSaveTranscription else {
+            isStatusError = false
+            statusMessage = "语音转写设置已更新"
+            return
+        }
+        switch onSaveTranscription(transcriptionLanguage, bin, model) {
+        case .success(let msg):
+            isStatusError = false
+            statusMessage = msg
+        case .failure(let err):
+            isStatusError = true
+            statusMessage = err.localizedDescription
+        }
+    }
+
+    func browseWhisperBinary() {
+        if let path = onBrowseWhisperBinary?() {
+            whisperBinaryPath = path
+            saveTranscription()
+        }
+    }
+
+    func browseWhisperModel() {
+        if let path = onBrowseWhisperModel?() {
+            whisperModelPath = path
+            saveTranscription()
+        }
+    }
+
     func clearKey() {
         apiKeyDraft = ""
         guard let onClearKey else {
@@ -94,15 +145,9 @@ final class LLMSettingsModel {
         isStatusError = false
     }
 
-    func updateHasSavedKey(_ saved: Bool) {
-        hasSavedAPIKey = saved
-    }
-
     static func isSecureEndpoint(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
-        if scheme == "https" {
-            return url.host?.isEmpty == false
-        }
+        if scheme == "https" { return url.host?.isEmpty == false }
         if scheme == "http" {
             let host = url.host?.lowercased() ?? ""
             return host == "localhost" || host == "127.0.0.1" || host == "::1"

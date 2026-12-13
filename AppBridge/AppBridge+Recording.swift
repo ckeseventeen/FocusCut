@@ -32,33 +32,34 @@ extension AppRuntimeBridge {
 
     func beginRealRecording() {
         let selectedKinds = Set(recorderModel.selectedSources.map(\.kind))
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd_HHmmss"
-        let folderName = "\(formatter.string(from: Date()))_Demo.focuscut"
-        let rootURL = workspaceDirectory.appendingPathComponent(folderName, isDirectory: true)
+        let rootURL = uniqueRecordingPackageURL(draftName: recorderModel.projectNameDraft)
 
-        let iosID = availableIOSDevices.first?.id
-        let camID = availableCameras.first?.id
-        let micID = availableMicrophones.first?.id
+        let displayID = recorderModel.selectedDisplayID.flatMap { UInt32($0) } ?? availableDisplays.first?.id
+        let iosID = recorderModel.selectedIOSDeviceID ?? availableIOSDevices.first?.id
+        let camID = recorderModel.selectedCameraID ?? availableCameras.first?.id
+        let micID = recorderModel.selectedMicrophoneID ?? availableMicrophones.first?.id
 
         let scope: CaptureScope
         if let chosenWinID = recorderModel.selectedWindowID,
            let win = availableWindows.first(where: { $0.id == chosenWinID }) {
             scope = .window(windowID: win.id, title: win.title)
         } else {
-            scope = .fullDisplay(displayID: availableDisplays.first?.id)
+            scope = .fullDisplay(displayID: displayID)
         }
+
+        // 未授辅助功能权限时不隐藏系统原生光标，防止画面上丢失鼠标指针。
+        let hasAccessibility = CapturePermissions.status(of: .accessibility) == .granted
 
         let config = CaptureConfiguration(
             scope: scope,
             excludedWindowIDs: Array(recorderModel.excludedWindowIDs),
-            hideSystemCursor: true,
+            hideSystemCursor: hasAccessibility,
             captureSystemAudio: true,
             captureIOSDeviceID: iosID,
             captureCameraID: camID,
             captureMicrophoneID: micID,
-            recordKeystrokes: true,
-            canvas: Canvas(width: 3840, height: 2160, fps: AppConstants.defaultFrameRate)
+            recordKeystrokes: hasAccessibility,
+            canvas: recorderModel.recordingQuality.canvas
         )
 
         let request = RecordingRequest(
@@ -67,7 +68,9 @@ extension AppRuntimeBridge {
             includeMacScreen: selectedKinds.contains(.macScreen),
             includeIOSScreen: selectedKinds.contains(.iosScreen) && iosID != nil,
             includeCamera: selectedKinds.contains(.camera),
-            includeMicrophone: selectedKinds.contains(.microphone)
+            includeMicrophone: selectedKinds.contains(.microphone),
+            preflightDurationMinutes: recorderModel.preflightDurationMinutes,
+            bypassDiskSoftWarning: recorderModel.bypassDiskSoftWarning
         )
 
         startRecordingTask = Task { [weak self] () -> ProjectPackage? in
@@ -96,18 +99,21 @@ extension AppRuntimeBridge {
         durationTimerTask = nil
 
         let pendingStart = startRecordingTask
+        let shouldAutoTranscribe = recorderModel.autoTranscribeAfterRecording
         Task { [weak self] in
             guard let self else { return }
             let startedPkg = await pendingStart?.value
             let targetRoot = (startedPkg ?? self.recordingPackage)?.root
             self.startRecordingTask = nil
             do {
-                _ = try await self.recordingSession.stop()
+                let finishedProject = try await self.recordingSession.stop()
                 self.recordingPackage = nil
                 self.recorderModel.finishFinalizing()
+                self.recorderModel.projectNameDraft = ""
                 self.refreshProjectList()
                 if let targetRoot {
-                    self.openProject(at: targetRoot)
+                    let hasMic = finishedProject.tracks.contains { $0.type == .microphone }
+                    self.openProject(at: targetRoot, autoTranscribe: shouldAutoTranscribe && hasMic)
                 }
             } catch {
                 self.recordingPackage = nil
@@ -127,6 +133,37 @@ extension AppRuntimeBridge {
                 self.recorderModel.updateRecordedDuration(us)
             }
         }
+    }
+
+    func syncRecorderDeviceCatalog() {
+        let displays = availableDisplays.map { DeviceChoice(id: String($0.id), name: $0.title) }
+        let ios = availableIOSDevices.map { DeviceChoice(id: $0.id, name: $0.name) }
+        let cams = availableCameras.map { DeviceChoice(id: $0.id, name: $0.name) }
+        let mics = availableMicrophones.map { DeviceChoice(id: $0.id, name: $0.name) }
+        recorderModel.syncDeviceCatalog(
+            displays: displays,
+            windows: availableWindows,
+            ios: ios,
+            cameras: cams,
+            microphones: mics
+        )
+    }
+
+    private func uniqueRecordingPackageURL(draftName: String) -> URL {
+        let cleaned = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>"))
+            .joined(separator: "_")
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd_HHmmss"
+        let stamp = formatter.string(from: Date())
+        let baseName = cleaned.isEmpty ? stamp : "\(stamp)_\(cleaned)"
+        var url = workspaceDirectory.appendingPathComponent("\(baseName).focuscut", isDirectory: true)
+        var idx = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = workspaceDirectory.appendingPathComponent("\(baseName)_\(idx).focuscut", isDirectory: true)
+            idx += 1
+        }
+        return url
     }
 
     static func discoverSources() -> [RecorderModel.Source] {

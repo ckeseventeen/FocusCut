@@ -1,8 +1,8 @@
 import Foundation
 
-/// 时间线手动剪辑操作（在播放头处切开片段、剪除/恢复段落、新增/删除/调整缩放倍数）。
+/// 时间线与逐字稿手动剪辑操作（切分、剪除/恢复段落、缩放增删改长调点、单字修订）。
 ///
-/// 全部修改经由 `applyEdit` 提交：自动校验 EDL 并留存可撤销快照（D5 / D8）。
+/// 全部剪辑经由 `applyEdit` 提交并由 `EDLValidator` 前置拦截，保留完整可撤销栈（D5 / D8）。
 extension EditorModel {
 
     /// 在当前播放头位置把所在 `.keep` 片段一分为二，两侧至少留 200ms 避免极短碎段。
@@ -41,8 +41,6 @@ extension EditorModel {
                 audioFadeUs: seg.audioFadeUs ?? AppConstants.audioCrossfadeUs
             )
             timeline.segments.replaceSubrange(index...index, with: [first, second])
-
-            // 跨越新切点的缩放块按切点拆剪或剔除，确保每个 zoom 完整落在单一 keep 段内（EDLValidator 规则）。
             timeline.zooms = adjustZooms(timeline.zooms, splitAt: cutUs)
         }
     }
@@ -68,14 +66,12 @@ extension EditorModel {
             if timeline.segments[targetIndex].reason == nil {
                 timeline.segments[targetIndex].reason = "手动剪除"
             }
-            timeline.zooms.removeAll { zoom in
-                zoom.range.overlaps(targetRange)
-            }
+            timeline.zooms.removeAll { $0.range.overlaps(targetRange) }
         }
     }
 
     /// 在播放头所在的保留片段内插入一个新的缩放区间（默认 1.6×，最长 2.4 秒）。
-    func addZoomAtPlayhead(scale: Double = AppConstants.zoomDefaultScale) {
+    func addZoomAtPlayhead(scale: Double = AppConstants.zoomDefaultScale, target: TargetPoint = TargetPoint(x: 0.5, y: 0.5)) {
         guard let keepSeg = timeline.segments.first(where: { $0.status == .keep && $0.range.contains(playheadUs) }) else {
             pipelineMessage = "请把播放头定位到保留片段内再添加缩放"
             return
@@ -92,22 +88,65 @@ extension EditorModel {
         startUs = max(keepSeg.sourceStartUs, min(startUs, keepSeg.sourceEndUs - targetDuration))
         let endUs = startUs + targetDuration
         let clampedScale = min(max(scale, AppConstants.zoomMinScale), SchemaLimits.scaleMax)
+        let clampedTarget = clampedTargetPoint(target)
+        let newID = uniqueZoomID(in: timeline.zooms)
 
         applyEdit { timeline in
             let newZoom = Zoom(
-                id: uniqueZoomID(in: timeline.zooms),
+                id: newID,
                 sourceStartUs: startUs,
                 sourceEndUs: endUs,
-                targetPoint: TargetPoint(x: 0.5, y: 0.5),
+                targetPoint: clampedTarget,
                 scale: clampedScale,
                 easing: .spring
             )
             timeline.zooms.append(newZoom)
             timeline.zooms.sort { $0.sourceStartUs < $1.sourceStartUs }
         }
+        selectedZoomID = newID
+    }
+
+    /// 拖动缩放块左右边缘调整起止时长（钳制在所属 keep 段内，最小时长 300ms）。
+    func previewResizeZoom(id: String, newStartUs: Int64?, newEndUs: Int64?) {
+        guard let index = timeline.zooms.firstIndex(where: { $0.id == id }) else { return }
+        let zoom = timeline.zooms[index]
+        guard let container = timeline.segments.first(where: { $0.status == .keep && $0.range.contains(zoom.range) }) else {
+            return
+        }
+        let minDurUs: Int64 = 300_000
+        var startUs = newStartUs ?? zoom.sourceStartUs
+        var endUs = newEndUs ?? zoom.sourceEndUs
+        startUs = max(container.sourceStartUs, min(startUs, endUs - minDurUs))
+        endUs = min(container.sourceEndUs, max(endUs, startUs + minDurUs))
+        guard endUs - startUs >= minDurUs else { return }
+
+        if startUs != zoom.sourceStartUs || endUs != zoom.sourceEndUs {
+            timeline.zooms[index].sourceStartUs = startUs
+            timeline.zooms[index].sourceEndUs = endUs
+            onPlayheadOrStyleChanged?()
+        }
+    }
+
+    /// 设置当前激活缩放（选中块或播放头命中块）的焦点坐标；若当前位置无缩放则原地新建一个。
+    func setActiveZoomTarget(point: TargetPoint) {
+        let clamped = clampedTargetPoint(point)
+        if let selectedZoomID, timeline.zooms.contains(where: { $0.id == selectedZoomID }) {
+            setZoomTarget(id: selectedZoomID, point: clamped)
+            isPickingZoomTarget = false
+            return
+        }
+        if let active = timeline.zooms.first(where: { $0.range.contains(playheadUs) }) {
+            selectedZoomID = active.id
+            setZoomTarget(id: active.id, point: clamped)
+            isPickingZoomTarget = false
+            return
+        }
+        addZoomAtPlayhead(scale: AppConstants.zoomDefaultScale, target: clamped)
+        isPickingZoomTarget = false
     }
 
     func deleteZoom(id: String) {
+        if selectedZoomID == id { selectedZoomID = nil }
         applyEdit { timeline in
             timeline.zooms.removeAll { $0.id == id }
         }
@@ -121,16 +160,43 @@ extension EditorModel {
         }
     }
 
+    /// 手动订正单个识别词并原子写盘到 `transcript.json`。
+    func renameWord(at index: Int, to rawText: String) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard words.indices.contains(index), !trimmed.isEmpty else { return }
+        var updated = transcript
+        updated.words[index] = Word(
+            text: trimmed,
+            startUs: updated.words[index].startUs,
+            endUs: updated.words[index].endUs,
+            confidence: updated.words[index].confidence
+        )
+        if let package {
+            do {
+                try package.writeJSON(updated, to: package.transcriptJSON)
+            } catch {
+                pipelineMessage = "保存文稿修改失败：\(error.localizedDescription)"
+                return
+            }
+        }
+        setTranscriptSilently(updated)
+    }
+
     // MARK: - 内部辅助
+
+    private func clampedTargetPoint(_ point: TargetPoint) -> TargetPoint {
+        TargetPoint(
+            x: min(max(SchemaLimits.targetPointMin, point.x), SchemaLimits.targetPointMax),
+            y: min(max(SchemaLimits.targetPointMin, point.y), SchemaLimits.targetPointMax)
+        )
+    }
 
     private func adjustZooms(_ zooms: [Zoom], splitAt cutUs: Int64) -> [Zoom] {
         let minSpanUs: Int64 = 200_000
         var updated: [Zoom] = []
         for zoom in zooms {
             if zoom.sourceStartUs < cutUs && zoom.sourceEndUs > cutUs {
-                let leftDur = cutUs - zoom.sourceStartUs
-                let rightDur = zoom.sourceEndUs - cutUs
-                if leftDur >= minSpanUs {
+                if cutUs - zoom.sourceStartUs >= minSpanUs {
                     updated.append(Zoom(
                         id: zoom.id,
                         sourceStartUs: zoom.sourceStartUs,
@@ -139,7 +205,7 @@ extension EditorModel {
                         scale: zoom.scale,
                         easing: zoom.easing
                     ))
-                } else if rightDur >= minSpanUs {
+                } else if zoom.sourceEndUs - cutUs >= minSpanUs {
                     updated.append(Zoom(
                         id: zoom.id,
                         sourceStartUs: cutUs,

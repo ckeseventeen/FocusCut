@@ -1,15 +1,10 @@
 import Foundation
 
-/// 菜单栏录制器的状态机。
-///
-/// 阶段（ui.md §2 + D14）：
-/// `idle` → `preflight`（磁盘预检 + 权限检查）→ `recording` ⇄ `paused` → `finalizing` → `idle`。
-/// 预检不过停在 `blocked`，不进入录制态。
+/// 菜单栏与独立录制窗口共享的录制器状态机（多设备选择、画质/预估时长、软磁盘放行与权限状态）。
 @MainActor
 @Observable
 final class RecorderModel {
 
-    /// 录制阶段。
     enum Phase: Equatable {
         case idle
         case preflight
@@ -18,16 +13,10 @@ final class RecorderModel {
         case paused
         case finalizing
 
-        var isRecordingOrPaused: Bool {
-            self == .recording || self == .paused
-        }
-
-        var isActiveSession: Bool {
-            self == .recording || self == .paused || self == .finalizing
-        }
+        var isRecordingOrPaused: Bool { self == .recording || self == .paused }
+        var isActiveSession: Bool { self == .recording || self == .paused || self == .finalizing }
     }
 
-    /// 预检不通过或启动失败的原因。
     enum BlockReason: Equatable {
         case diskInsufficient(requiredBytes: Int64, availableBytes: Int64)
         case permissionDenied(PermissionKind)
@@ -35,14 +24,9 @@ final class RecorderModel {
         case message(String)
     }
 
-    /// 一个可勾选的采集源。
     struct Source: Identifiable, Equatable {
-
         enum Kind: String, CaseIterable, Equatable {
-            case macScreen
-            case iosScreen
-            case camera
-            case microphone
+            case macScreen, iosScreen, camera, microphone
 
             var title: String {
                 switch self {
@@ -62,9 +46,7 @@ final class RecorderModel {
                 }
             }
 
-            var isPictureSource: Bool {
-                self == .macScreen || self == .iosScreen
-            }
+            var isPictureSource: Bool { self == .macScreen || self == .iosScreen }
 
             var requiredPermission: PermissionKind {
                 switch self {
@@ -105,11 +87,26 @@ final class RecorderModel {
     private(set) var availableDiskBytes: Int64
     private(set) var recordedDurationUs: Int64 = 0
 
-    /// 可选：指定采集单窗口 ID（nil 表示整个主显示器）。
+    // 多设备候选列表及当前选中 ID
+    private(set) var availableDisplays: [DeviceChoice] = []
+    private(set) var availableWindows: [WindowDescriptor] = []
+    private(set) var availableIOSDevices: [DeviceChoice] = []
+    private(set) var availableCameras: [DeviceChoice] = []
+    private(set) var availableMicrophones: [DeviceChoice] = []
+    var selectedDisplayID: String?
+    var selectedIOSDeviceID: String?
+    var selectedCameraID: String?
+    var selectedMicrophoneID: String?
+
     var selectedWindowID: UInt32?
     var selectedWindowTitle: String?
-    /// 录制时需排除的敏感窗口 ID（如密码管理器）。
     var excludedWindowIDs: Set<UInt32> = []
+
+    var recordingQuality: RecordingQuality = .uhd4k60
+    var preflightDurationMinutes: Int = AppConstants.defaultPreflightDurationMinutes
+    var projectNameDraft: String = ""
+    var autoTranscribeAfterRecording: Bool = true
+    private(set) var bypassDiskSoftWarning: Bool = false
 
     var onStartRecording: (() -> Void)?
     var onPauseRecording: (() -> Void)?
@@ -133,11 +130,10 @@ final class RecorderModel {
         self.availableDiskBytes = availableDiskBytes
     }
 
-    // MARK: - 派生状态
-
     var selectedSources: [Source] { sources.filter(\.isSelected) }
     var selectedPictureSources: [Source] { selectedSources.filter { $0.kind.isPictureSource } }
     var canStart: Bool { phase == .idle && !selectedPictureSources.isEmpty }
+    var canBypassDiskWarning: Bool { availableDiskBytes >= AppConstants.minimumRecordingDiskBytes }
 
     var emptyHint: String? {
         guard phase == .idle, selectedPictureSources.isEmpty else { return nil }
@@ -145,7 +141,7 @@ final class RecorderModel {
     }
 
     var requiredDiskBytes: Int64 {
-        estimatedBytesPerMinute * Int64(AppConstants.defaultPreflightDurationMinutes)
+        estimatedBytesPerMinute * Int64(max(1, preflightDurationMinutes))
     }
 
     var missingPermissions: [PermissionKind] {
@@ -158,8 +154,6 @@ final class RecorderModel {
         if excludedWindowIDs.isEmpty { return base }
         return "\(base) · 已排除 \(excludedWindowIDs.count) 个窗口"
     }
-
-    // MARK: - 操作
 
     func toggle(_ sourceID: String) {
         guard phase == .idle,
@@ -175,11 +169,8 @@ final class RecorderModel {
     }
 
     func toggleExcludedWindow(_ windowID: UInt32) {
-        if excludedWindowIDs.contains(windowID) {
-            excludedWindowIDs.remove(windowID)
-        } else {
-            excludedWindowIDs.insert(windowID)
-        }
+        if excludedWindowIDs.contains(windowID) { excludedWindowIDs.remove(windowID) }
+        else { excludedWindowIDs.insert(windowID) }
     }
 
     func selectCaptureWindow(id: UInt32?, title: String?) {
@@ -187,11 +178,44 @@ final class RecorderModel {
         selectedWindowTitle = title
     }
 
+    func deviceChoices(for kind: Source.Kind) -> [DeviceChoice] {
+        switch kind {
+        case .macScreen: return availableDisplays
+        case .iosScreen: return availableIOSDevices
+        case .camera: return availableCameras
+        case .microphone: return availableMicrophones
+        }
+    }
+
+    func selectedDeviceID(for kind: Source.Kind) -> String? {
+        switch kind {
+        case .macScreen: return selectedDisplayID
+        case .iosScreen: return selectedIOSDeviceID
+        case .camera: return selectedCameraID
+        case .microphone: return selectedMicrophoneID
+        }
+    }
+
+    func selectDevice(id: String, for kind: Source.Kind) {
+        let name = deviceChoices(for: kind).first(where: { $0.id == id })?.name
+        switch kind {
+        case .macScreen: selectedDisplayID = id
+        case .iosScreen: selectedIOSDeviceID = id
+        case .camera: selectedCameraID = id
+        case .microphone: selectedMicrophoneID = id
+        }
+        guard let name else { return }
+        sources = sources.map { src in
+            guard src.kind == kind else { return src }
+            return Source(id: src.id, kind: src.kind, device: name, isSelected: src.isSelected, availability: src.availability)
+        }
+    }
+
     func start() {
         guard phase == .idle else { return }
         phase = .preflight
-
         guard !selectedPictureSources.isEmpty else {
+            bypassDiskSoftWarning = false
             phase = .blocked(.noSourceSelected)
             return
         }
@@ -201,38 +225,41 @@ final class RecorderModel {
             return
         }
         if !missing.isEmpty {
-            if let first = missing.first {
-                phase = .blocked(.permissionDenied(first))
-            }
+            bypassDiskSoftWarning = false
+            if let first = missing.first { phase = .blocked(.permissionDenied(first)) }
             return
         }
         completePreflightAndStart()
     }
 
-    func requestPermission(_ kind: PermissionKind) {
-        onRequestPermission?(kind)
+    func startBypassingDiskWarning() {
+        guard case .blocked(.diskInsufficient) = phase, canBypassDiskWarning else { return }
+        bypassDiskSoftWarning = true
+        phase = .idle
+        start()
     }
 
-    func refreshPermissions() {
-        onRefreshPermissions?()
-    }
+    func requestPermission(_ kind: PermissionKind) { onRequestPermission?(kind) }
+    func refreshPermissions() { onRefreshPermissions?() }
 
     func completePreflightAndStart() {
         guard phase == .preflight else { return }
-        guard availableDiskBytes >= requiredDiskBytes else {
-            phase = .blocked(.diskInsufficient(
-                requiredBytes: requiredDiskBytes,
-                availableBytes: availableDiskBytes
-            ))
+        if bypassDiskSoftWarning {
+            guard availableDiskBytes >= AppConstants.minimumRecordingDiskBytes else {
+                bypassDiskSoftWarning = false
+                phase = .blocked(.diskInsufficient(
+                    requiredBytes: AppConstants.minimumRecordingDiskBytes,
+                    availableBytes: availableDiskBytes
+                ))
+                return
+            }
+        } else if availableDiskBytes < requiredDiskBytes {
+            phase = .blocked(.diskInsufficient(requiredBytes: requiredDiskBytes, availableBytes: availableDiskBytes))
             return
         }
         recordedDurationUs = 0
-        if let onStartRecording {
-            // 有真实采集回调时保持 preflight 启动态，待 RecordingSession.start 成功后再切入 .recording。
-            onStartRecording()
-        } else {
-            phase = .recording
-        }
+        if let onStartRecording { onStartRecording() }
+        else { phase = .recording }
     }
 
     func confirmRecordingStarted() {
@@ -241,72 +268,72 @@ final class RecorderModel {
         phase = .recording
     }
 
-    /// 热插拔刷新硬件源可用状态，保留用户对仍可用源的选择，自动取消已拔出设备。
+    func syncDeviceCatalog(
+        displays: [DeviceChoice],
+        windows: [WindowDescriptor],
+        ios: [DeviceChoice],
+        cameras: [DeviceChoice],
+        microphones: [DeviceChoice]
+    ) {
+        availableDisplays = displays
+        availableWindows = windows
+        availableIOSDevices = ios
+        availableCameras = cameras
+        availableMicrophones = microphones
+
+        selectedDisplayID = resolveChoice(selectedDisplayID, in: displays)
+        selectedIOSDeviceID = resolveChoice(selectedIOSDeviceID, in: ios)
+        selectedCameraID = resolveChoice(selectedCameraID, in: cameras)
+        selectedMicrophoneID = resolveChoice(selectedMicrophoneID, in: microphones)
+
+        let displayName = displays.first(where: { $0.id == selectedDisplayID })?.name
+        let iosName = ios.first(where: { $0.id == selectedIOSDeviceID })?.name
+        let camName = cameras.first(where: { $0.id == selectedCameraID })?.name
+        let micName = microphones.first(where: { $0.id == selectedMicrophoneID })?.name
+
+        sources = sources.map { src in
+            if src.kind == .macScreen, let displayName {
+                return Source(id: src.id, kind: .macScreen, device: displayName, isSelected: src.isSelected, availability: src.availability)
+            }
+            return src
+        }
+        syncDevices(ios: iosName, camera: camName, microphone: micName)
+    }
+
+    private func resolveChoice(_ current: String?, in choices: [DeviceChoice]) -> String? {
+        if let current, choices.contains(where: { $0.id == current }) { return current }
+        return choices.first?.id
+    }
+
     func syncDevices(ios: String?, camera: String?, microphone: String?) {
         sources = sources.map { src in
             switch src.kind {
-            case .macScreen:
-                return src
+            case .macScreen: return src
             case .iosScreen:
                 if let ios {
                     let wasUnavailable = !src.isSelectable
-                    return Source(
-                        id: src.id,
-                        kind: .iosScreen,
-                        device: ios,
-                        isSelected: wasUnavailable ? false : src.isSelected,
-                        availability: .available
-                    )
+                    return Source(id: src.id, kind: .iosScreen, device: ios, isSelected: wasUnavailable ? false : src.isSelected, availability: .available)
                 }
-                return Source(
-                    id: src.id,
-                    kind: .iosScreen,
-                    device: nil,
-                    isSelected: false,
-                    availability: .unavailable("未连接已信任 iOS 设备")
-                )
+                return Source(id: src.id, kind: .iosScreen, device: nil, isSelected: false, availability: .unavailable("未连接已信任 iOS 设备"))
             case .camera:
                 if let camera {
                     let wasUnavailable = !src.isSelectable
-                    return Source(
-                        id: src.id,
-                        kind: .camera,
-                        device: camera,
-                        isSelected: wasUnavailable ? false : src.isSelected,
-                        availability: .available
-                    )
+                    return Source(id: src.id, kind: .camera, device: camera, isSelected: wasUnavailable ? false : src.isSelected, availability: .available)
                 }
-                return Source(
-                    id: src.id,
-                    kind: .camera,
-                    device: nil,
-                    isSelected: false,
-                    availability: .unavailable("未检测到摄像头")
-                )
+                return Source(id: src.id, kind: .camera, device: nil, isSelected: false, availability: .unavailable("未检测到摄像头"))
             case .microphone:
                 if let microphone {
                     let wasUnavailable = !src.isSelectable
-                    return Source(
-                        id: src.id,
-                        kind: .microphone,
-                        device: microphone,
-                        isSelected: wasUnavailable ? true : src.isSelected,
-                        availability: .available
-                    )
+                    return Source(id: src.id, kind: .microphone, device: microphone, isSelected: wasUnavailable ? true : src.isSelected, availability: .available)
                 }
-                return Source(
-                    id: src.id,
-                    kind: .microphone,
-                    device: nil,
-                    isSelected: false,
-                    availability: .unavailable("未检测到麦克风")
-                )
+                return Source(id: src.id, kind: .microphone, device: nil, isSelected: false, availability: .unavailable("未检测到麦克风"))
             }
         }
     }
 
     func blockPreflight(_ reason: BlockReason) {
         guard phase == .preflight else { return }
+        bypassDiskSoftWarning = false
         phase = .blocked(reason)
     }
 
@@ -330,11 +357,13 @@ final class RecorderModel {
 
     func finishFinalizing() {
         guard phase == .finalizing else { return }
+        bypassDiskSoftWarning = false
         phase = .idle
         recordedDurationUs = 0
     }
 
     func failWithMessage(_ message: String) {
+        bypassDiskSoftWarning = false
         phase = .blocked(.message(message))
     }
 
@@ -343,12 +372,11 @@ final class RecorderModel {
         recordedDurationUs = max(0, us)
     }
 
-    func updateAvailableDiskBytes(_ bytes: Int64) {
-        availableDiskBytes = max(0, bytes)
-    }
+    func updateAvailableDiskBytes(_ bytes: Int64) { availableDiskBytes = max(0, bytes) }
 
     func dismissBlock() {
         guard case .blocked = phase else { return }
+        bypassDiskSoftWarning = false
         phase = .idle
         onRefreshPermissions?()
     }

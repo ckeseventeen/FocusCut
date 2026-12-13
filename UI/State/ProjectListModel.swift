@@ -44,6 +44,7 @@ final class ProjectListModel {
     var onOpenProjectFromDisk: (() -> Void)?
     var onRecoverProject: ((ProjectSummary) -> Void)?
     var onDeleteProject: ((ProjectSummary) -> Bool)?
+    var onRenameProject: ((ProjectSummary, String) -> Bool)?
     var onRevealProject: ((ProjectSummary) -> Void)?
     var onStartFirstRecording: (() -> Void)?
     var onImportMedia: (() -> Void)?
@@ -90,6 +91,12 @@ final class ProjectListModel {
 
     func reveal(_ project: ProjectSummary) {
         onRevealProject?(project)
+    }
+
+    @discardableResult
+    func rename(_ project: ProjectSummary, to newName: String) -> Bool {
+        errorMessage = nil
+        return onRenameProject?(project, newName) ?? false
     }
 
     func drop(_ urls: [URL]) {

@@ -139,6 +139,34 @@ enum FrameCanvasPrimitives {
         }
     }
 
+    /// 纯音频导入工程（无视觉轨）时的优雅声波舞台画布，避免误用假代码桌面。
+    static func drawAudioOnlyCard(in rect: CGRect, sourceUs: Int64, cg: CGContext) {
+        cg.setFillColor(CGColor(red: 0.11, green: 0.13, blue: 0.18, alpha: 1))
+        cg.fill(rect)
+
+        let barCount = 28
+        let totalBarAreaW = rect.width * 0.56
+        let step = totalBarAreaW / CGFloat(barCount)
+        let barW = max(3.0, step * 0.52)
+        let maxBarH = rect.height * 0.34
+        let startX = rect.midX - totalBarAreaW * 0.5
+        let phase = Double(sourceUs) / 250_000.0
+
+        for idx in 0..<barCount {
+            let wave = 0.25 + 0.75 * abs(sin(Double(idx) * 0.45 + phase) * cos(Double(idx) * 0.21))
+            let barH = max(rect.height * 0.04, maxBarH * CGFloat(wave))
+            let barRect = CGRect(
+                x: startX + CGFloat(idx) * step,
+                y: rect.midY - barH * 0.5,
+                width: barW,
+                height: barH
+            )
+            cg.setFillColor(CGColor(red: 0.28, green: 0.56, blue: 1.0, alpha: 0.85))
+            cg.addPath(clampedRoundedRectPath(barRect, radius: barW * 0.5))
+            cg.fillPath()
+        }
+    }
+
     static func drawIOSBezel(around rect: CGRect, cornerRadius: CGFloat, in cg: CGContext) {
         let bezelWidth = max(6.0, rect.height * 0.018)
         cg.saveGState()

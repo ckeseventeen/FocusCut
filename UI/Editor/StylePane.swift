@@ -84,6 +84,63 @@ struct StylePane: View {
                     }
                 }
                 .pickerStyle(.segmented)
+
+                Picker("位置", selection: Binding(
+                    get: { model.style.portraitCorner },
+                    set: { value in model.updateStyle { $0.portraitCorner = value } }
+                )) {
+                    ForEach(PortraitCornerOption.allCases) { corner in
+                        Text(corner.title).tag(corner.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(model.style.portraitMode == PortraitModeOption.off.rawValue)
+
+                LabeledContent("大小", value: "\(Int((model.style.portraitScale * 100).rounded()))%")
+                Slider(
+                    value: Binding(
+                        get: { model.style.portraitScale },
+                        set: { value in model.previewStyle { $0.portraitScale = value } }
+                    ),
+                    in: AppConstants.portraitMinScale...AppConstants.portraitMaxScale,
+                    step: 0.02,
+                    onEditingChanged: handleStyleSliderEditing
+                )
+                .disabled(model.style.portraitMode == PortraitModeOption.off.rawValue)
+            }
+
+            Section("音频混音") {
+                Toggle("静音麦克风", isOn: Binding(
+                    get: { model.style.micMuted },
+                    set: { value in model.updateStyle { $0.micMuted = value } }
+                ))
+                LabeledContent("麦克风音量", value: "\(Int((model.style.micVolume * 100).rounded()))%")
+                Slider(
+                    value: Binding(
+                        get: { model.style.micVolume },
+                        set: { value in model.previewStyle { $0.micVolume = value } }
+                    ),
+                    in: 0...1.5,
+                    step: 0.05,
+                    onEditingChanged: handleStyleSliderEditing
+                )
+                .disabled(model.style.micMuted)
+
+                Toggle("静音系统 / 原声", isOn: Binding(
+                    get: { model.style.systemAudioMuted },
+                    set: { value in model.updateStyle { $0.systemAudioMuted = value } }
+                ))
+                LabeledContent("系统音量", value: "\(Int((model.style.systemAudioVolume * 100).rounded()))%")
+                Slider(
+                    value: Binding(
+                        get: { model.style.systemAudioVolume },
+                        set: { value in model.previewStyle { $0.systemAudioVolume = value } }
+                    ),
+                    in: 0...1.5,
+                    step: 0.05,
+                    onEditingChanged: handleStyleSliderEditing
+                )
+                .disabled(model.style.systemAudioMuted)
             }
 
             Section("交互增强") {
@@ -146,6 +203,11 @@ struct StylePane: View {
                 Divider()
                 Text("人像").font(.headline)
                 LabeledContent("人像模式", value: PortraitModeOption.displayTitle(for: model.style.portraitMode))
+                LabeledContent("位置", value: PortraitCornerOption.displayTitle(for: model.style.portraitCorner))
+                Divider()
+                Text("音频混音").font(.headline)
+                LabeledContent("麦克风", value: model.style.micMuted ? "已静音" : "\(Int((model.style.micVolume * 100).rounded()))%")
+                LabeledContent("系统原声", value: model.style.systemAudioMuted ? "已静音" : "\(Int((model.style.systemAudioVolume * 100).rounded()))%")
                 Divider()
                 Text("交互增强").font(.headline)
                 screenshotOption("iOS 设备边框", enabled: model.style.iosBezelEnabled)

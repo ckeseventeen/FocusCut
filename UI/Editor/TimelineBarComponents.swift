@@ -7,6 +7,9 @@ struct TimelineSegmentCard: View {
     let segment: Segment
     let width: CGFloat
     let height: CGFloat
+    let waveformBins: [Float]
+    let startFraction: Double
+    let endFraction: Double
     let onToggleLayout: () -> Void
     let onToggleCut: () -> Void
     let onSplitAtPlayhead: () -> Void
@@ -43,7 +46,13 @@ struct TimelineSegmentCard: View {
                     )
                 )
 
-            WaveformBarsCanvas(color: tokens.palette.accent.opacity(0.32), count: max(6, Int(width / 5)))
+            WaveformBarsCanvas(
+                color: tokens.palette.accent.opacity(0.36),
+                count: max(6, Int(width / 5)),
+                samples: waveformBins,
+                startFraction: startFraction,
+                endFraction: endFraction
+            )
                 .padding(.horizontal, 6)
                 .padding(.top, 22)
                 .padding(.bottom, 5)
@@ -141,45 +150,91 @@ struct TimelineZoomBlock: View {
     let zoom: Zoom
     let width: CGFloat
     let height: CGFloat
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onMoveChanged: (CGFloat) -> Void
+    let onMoveEnded: () -> Void
+    let onResizeLeadingChanged: (CGFloat) -> Void
+    let onResizeLeadingEnded: () -> Void
+    let onResizeTrailingChanged: (CGFloat) -> Void
+    let onResizeTrailingEnded: () -> Void
 
     var body: some View {
         let warn = tokens.palette.warning
-        let showHandles = width >= 68
+        let showHandles = width >= 44
         let showIcon = width >= 52
+        let edgeHitWidth: CGFloat = width >= 56 ? 8 : 5
 
-        return HStack(spacing: 3) {
-            if showHandles {
-                Capsule().fill(warn.opacity(0.6)).frame(width: 2, height: 12)
+        return ZStack {
+            HStack(spacing: 3) {
+                if showHandles {
+                    Capsule()
+                        .fill(isSelected ? warn : warn.opacity(0.7))
+                        .frame(width: 2.5, height: 14)
+                }
+                Spacer(minLength: 0)
+                if showIcon {
+                    Image(systemName: "plus.magnifyingglass")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                Text(String(format: "%.1f×", zoom.scale))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize()
+                Spacer(minLength: 0)
+                if showHandles {
+                    Capsule()
+                        .fill(isSelected ? warn : warn.opacity(0.7))
+                        .frame(width: 2.5, height: 14)
+                }
             }
-            Spacer(minLength: 0)
-            if showIcon {
-                Image(systemName: "plus.magnifyingglass")
-                    .font(.system(size: 9, weight: .bold))
-            }
-            Text(String(format: "%.1f×", zoom.scale))
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .lineLimit(1)
-                .fixedSize()
-            Spacer(minLength: 0)
-            if showHandles {
-                Capsule().fill(warn.opacity(0.6)).frame(width: 2, height: 12)
-            }
-        }
-        .foregroundStyle(tokens.palette.textPrimary)
-        .padding(.horizontal, showHandles ? 5 : 4)
-        .frame(width: width, height: height)
-        .background(
-            LinearGradient(
-                colors: [warn.opacity(0.32), warn.opacity(0.18)],
-                startPoint: .top,
-                endPoint: .bottom
+            .foregroundStyle(tokens.palette.textPrimary)
+            .padding(.horizontal, showHandles ? 5 : 4)
+            .frame(width: width, height: height)
+            .background(
+                LinearGradient(
+                    colors: [warn.opacity(isSelected ? 0.42 : 0.32), warn.opacity(isSelected ? 0.24 : 0.18)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(warn.opacity(0.6), lineWidth: 1)
-        )
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(isSelected ? warn : warn.opacity(0.6), lineWidth: isSelected ? 1.8 : 1)
+            )
+
+            HStack(spacing: 0) {
+                Color.clear
+                    .frame(width: edgeHitWidth, height: height)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 1)
+                            .onChanged { onResizeLeadingChanged($0.translation.width) }
+                            .onEnded { _ in onResizeLeadingEnded() }
+                    )
+
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onSelect)
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { onMoveChanged($0.translation.width) }
+                            .onEnded { _ in onMoveEnded() }
+                    )
+
+                Color.clear
+                    .frame(width: edgeHitWidth, height: height)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 1)
+                            .onChanged { onResizeTrailingChanged($0.translation.width) }
+                            .onEnded { _ in onResizeTrailingEnded() }
+                    )
+            }
+            .frame(width: width, height: height)
+        }
     }
 }
 
@@ -211,15 +266,28 @@ struct TimelinePlayheadNeedle: View {
 struct WaveformBarsCanvas: View {
     let color: Color
     let count: Int
+    var samples: [Float] = []
+    var startFraction: Double = 0
+    var endFraction: Double = 1
 
     var body: some View {
         SwiftUI.Canvas { context, size in
             guard count > 0, size.width > 4, size.height > 4 else { return }
             let step = size.width / CGFloat(count)
             let barWidth = max(1.5, step * 0.52)
+            let start = min(max(0.0, startFraction), 1.0)
+            let end = min(max(start, endFraction), 1.0)
             for idx in 0..<count {
-                let amp = 0.25 + 0.72 * abs(sin(Double(idx) * 0.58 + 0.4) * cos(Double(idx) * 0.23))
-                let barHeight = max(3, size.height * amp)
+                let amp: Double
+                if samples.isEmpty {
+                    amp = 0.14
+                } else {
+                    let localFraction = (Double(idx) + 0.5) / Double(count)
+                    let globalFraction = start + (end - start) * localFraction
+                    let binIndex = min(samples.count - 1, max(0, Int(globalFraction * Double(samples.count))))
+                    amp = max(0.08, Double(samples[binIndex]))
+                }
+                let barHeight = max(2.5, size.height * amp)
                 let rect = CGRect(
                     x: CGFloat(idx) * step,
                     y: size.height - barHeight,

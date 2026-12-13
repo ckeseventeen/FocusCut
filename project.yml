@@ -60,9 +60,9 @@ targets:
         # 不声明 com.apple.security.app-sandbox 即为关闭；此处显式留空防止以后被误加回去。
         CODE_SIGN_ENTITLEMENTS: ""
         ENABLE_HARDENED_RUNTIME: NO
-        # 开发期固定本地签名身份（ad-hoc），避免签名漂移导致 TCC 授权被重置。
+        # 开发期固定本地自签名证书（FocusCut Local），避免重装或重编译时签名漂移导致 TCC 授权被重置（D9）。
         CODE_SIGN_STYLE: Manual
-        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_IDENTITY: "FocusCut Local"
         DEVELOPMENT_TEAM: ""
 
   FocusCutAppTests:

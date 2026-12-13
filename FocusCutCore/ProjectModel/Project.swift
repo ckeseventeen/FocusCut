@@ -77,6 +77,18 @@ public struct Style: Codable, Equatable, Sendable {
     public var clickEffectEnabled: Bool
     /// 是否在画布上叠加键盘快捷键角标（缺省向后兼容默认为 false）。
     public var keystrokeOverlayEnabled: Bool
+    /// 人像画中画位置（`bottom_right` / `bottom_left` / `top_right` / `top_left`，缺省向后兼容右下）。
+    public var portraitCorner: String
+    /// 人像画中画相对画布高度比例（0.12–0.38，缺省 0.22）。
+    public var portraitScale: Double
+    /// 麦克风音量倍乘（0.0–1.5，缺省 1.0）。
+    public var micVolume: Double
+    /// 系统内录 / 视频原声音量倍乘（0.0–1.5，缺省 1.0）。
+    public var systemAudioVolume: Double
+    /// 麦克风静音开关（缺省 false）。
+    public var micMuted: Bool
+    /// 系统内录 / 视频原声静音开关（缺省 false）。
+    public var systemAudioMuted: Bool
 
     public init(
         wallpaper: String,
@@ -86,7 +98,13 @@ public struct Style: Codable, Equatable, Sendable {
         iosBezelEnabled: Bool,
         cursorEnabled: Bool = true,
         clickEffectEnabled: Bool = true,
-        keystrokeOverlayEnabled: Bool = false
+        keystrokeOverlayEnabled: Bool = false,
+        portraitCorner: String = "bottom_right",
+        portraitScale: Double = AppConstants.portraitDefaultScale,
+        micVolume: Double = 1.0,
+        systemAudioVolume: Double = 1.0,
+        micMuted: Bool = false,
+        systemAudioMuted: Bool = false
     ) {
         self.wallpaper = wallpaper
         self.paddingPx = paddingPx
@@ -96,11 +114,18 @@ public struct Style: Codable, Equatable, Sendable {
         self.cursorEnabled = cursorEnabled
         self.clickEffectEnabled = clickEffectEnabled
         self.keystrokeOverlayEnabled = keystrokeOverlayEnabled
+        self.portraitCorner = portraitCorner
+        self.portraitScale = portraitScale
+        self.micVolume = micVolume
+        self.systemAudioVolume = systemAudioVolume
+        self.micMuted = micMuted
+        self.systemAudioMuted = systemAudioMuted
     }
 
     private enum CodingKeys: String, CodingKey {
         case wallpaper, paddingPx, cornerRadiusPx, portraitMode, iosBezelEnabled
         case cursorEnabled, clickEffectEnabled, keystrokeOverlayEnabled
+        case portraitCorner, portraitScale, micVolume, systemAudioVolume, micMuted, systemAudioMuted
     }
 
     public init(from decoder: Decoder) throws {
@@ -113,6 +138,12 @@ public struct Style: Codable, Equatable, Sendable {
         cursorEnabled = try container.decodeIfPresent(Bool.self, forKey: .cursorEnabled) ?? true
         clickEffectEnabled = try container.decodeIfPresent(Bool.self, forKey: .clickEffectEnabled) ?? true
         keystrokeOverlayEnabled = try container.decodeIfPresent(Bool.self, forKey: .keystrokeOverlayEnabled) ?? false
+        portraitCorner = try container.decodeIfPresent(String.self, forKey: .portraitCorner) ?? "bottom_right"
+        portraitScale = try container.decodeIfPresent(Double.self, forKey: .portraitScale) ?? AppConstants.portraitDefaultScale
+        micVolume = try container.decodeIfPresent(Double.self, forKey: .micVolume) ?? 1.0
+        systemAudioVolume = try container.decodeIfPresent(Double.self, forKey: .systemAudioVolume) ?? 1.0
+        micMuted = try container.decodeIfPresent(Bool.self, forKey: .micMuted) ?? false
+        systemAudioMuted = try container.decodeIfPresent(Bool.self, forKey: .systemAudioMuted) ?? false
     }
 }
 

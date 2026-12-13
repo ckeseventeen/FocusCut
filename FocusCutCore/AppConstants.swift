@@ -106,8 +106,16 @@ public enum AppConstants {
 
     // MARK: - 磁盘预检与导出
 
-    /// 录制前磁盘预检默认估算时长：30 分钟。
-    public static let defaultPreflightDurationMinutes: Int = 30
+    /// 录制前磁盘预检默认估算时长（默认 10 分钟，可按需调整或软放行）。
+    public static let defaultPreflightDurationMinutes: Int = 10
+
+    /// 放行软预警时仍需保证的最低磁盘安全余量（500 MB）。
+    public static let minimumRecordingDiskBytes: Int64 = 500_000_000
+
+    /// 画中画人像比例下限 / 默认 / 上限（相对输出画布高度）。
+    public static let portraitMinScale: Double = 0.12
+    public static let portraitDefaultScale: Double = 0.22
+    public static let portraitMaxScale: Double = 0.38
 
     /// 各采集轨估算写入速率（字节 / 分钟）。
     public static let macScreenBytesPerMinute: Int64 = 900_000_000
@@ -139,6 +147,9 @@ public enum AppConstants {
     public static let defaultLLMModel: String = "gpt-4o-mini"
     public static let llmEndpointDefaultsKey: String = "focuscut.llm.endpoint"
     public static let llmModelDefaultsKey: String = "focuscut.llm.model"
+    public static let transcriptionLanguageDefaultsKey: String = "focuscut.transcription.language"
+    public static let whisperBinaryPathDefaultsKey: String = "focuscut.whisper.bin"
+    public static let whisperModelPathDefaultsKey: String = "focuscut.whisper.model"
 
     // MARK: - 外部素材导入
 

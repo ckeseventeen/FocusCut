@@ -6,15 +6,17 @@ public enum AudioCrossfadeRenderer {
     public struct Source: Sendable {
         public let wave: PCMWaveFile
         public let startOffsetUs: Int64
+        public let gain: Double
 
-        public init(wave: PCMWaveFile, startOffsetUs: Int64 = 0) {
+        public init(wave: PCMWaveFile, startOffsetUs: Int64 = 0, gain: Double = 1.0) {
             self.wave = wave
             self.startOffsetUs = startOffsetUs
+            self.gain = max(0, gain)
         }
     }
 
-    /// 把 `Timeline` 中的 `.keep` 段按源时间拼接；多条音轨在同一源时间位置混音。
-    /// 输出时长始终与保留时间线一致，轨道未开始或提前结束的部分写静音。
+    /// 把 `Timeline` 中的 `.keep` 段按源时间拼接；多条音轨在同一源时间位置按增益混音。
+    /// 自动剔除静音或零增益轨，绝不让无声内录轨平白拉低人声音量。
     public static func render(
         timeline: Timeline,
         wave: PCMWaveFile,
@@ -26,18 +28,26 @@ public enum AudioCrossfadeRenderer {
     public static func render(timeline: Timeline, sources: [Source]) -> PCMWaveFile {
         let orderedSegments = timeline.segments.filter(\.range.isOrdered)
         let keepSegments = orderedSegments.filter { $0.status == .keep }
-        let validSources = sources.filter {
-            $0.wave.sampleRate > 0 && $0.wave.channels > 0 && $0.wave.frameCount > 0
+        let activeSources = sources.filter {
+            $0.gain > 0.001
+                && $0.wave.sampleRate > 0
+                && $0.wave.channels > 0
+                && $0.wave.frameCount > 0
+                && $0.wave.peak(inFrames: 0..<$0.wave.frameCount) > 16
         }
-        let outputRate = validSources.first?.wave.sampleRate ?? AppConstants.defaultAudioSampleRate
-        let outputChannels = validSources.contains { $0.wave.channels > 1 } ? 2 : 1
-        guard !keepSegments.isEmpty else {
+        let referenceSource = activeSources.first ?? sources.first {
+            $0.wave.sampleRate > 0 && $0.wave.channels > 0
+        }
+        let outputRate = referenceSource?.wave.sampleRate ?? AppConstants.defaultAudioSampleRate
+        let outputChannels = (activeSources.isEmpty ? sources : activeSources).contains { $0.wave.channels > 1 } ? 2 : 1
+        guard !keepSegments.isEmpty, !activeSources.isEmpty else {
             return PCMWaveFile(sampleRate: outputRate, channels: outputChannels, bitsPerSample: 24, samples: [])
         }
 
         let hasLeadingCut = orderedSegments.first?.status == .cut
         let hasTrailingCut = orderedSegments.last?.status == .cut
-        let sourceGain = 1.0 / Double(validSources.count)
+        let totalGain = activeSources.reduce(0.0) { $0 + $1.gain }
+        let mixNormalizer = totalGain > 1.0 ? (1.0 / totalGain) : 1.0
         let totalFrames = keepSegments.reduce(0) { partial, segment in
             partial + max(0, frameIndex(segment.sourceEndUs, sampleRate: outputRate)
                 - frameIndex(segment.sourceStartUs, sampleRate: outputRate))
@@ -74,7 +84,7 @@ public enum AudioCrossfadeRenderer {
 
                 for channel in 0..<outputChannels {
                     var mixed = 0.0
-                    for source in validSources {
+                    for source in activeSources {
                         let relativeUs = sourceUs - source.startOffsetUs
                         guard relativeUs >= 0 else { continue }
                         let sourceFrame = frameIndex(relativeUs, sampleRate: source.wave.sampleRate)
@@ -85,7 +95,7 @@ public enum AudioCrossfadeRenderer {
 
                         let sample = source.wave.samples[sampleIndex]
                         let scaled = source.wave.bitsPerSample == 16 ? Int64(sample) * 256 : Int64(sample)
-                        mixed += Double(scaled) * gain * sourceGain
+                        mixed += Double(scaled) * gain * source.gain * mixNormalizer
                     }
                     let destination = (outputFrame + localFrame) * outputChannels + channel
                     output[destination] = Int32(max(-8_388_608, min(8_388_607, mixed.rounded())))

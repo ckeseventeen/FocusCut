@@ -74,6 +74,38 @@ enum PortraitModeOption: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
+/// 画中画人像四角位置选项。
+enum PortraitCornerOption: String, CaseIterable, Identifiable {
+    case bottomRight = "bottom_right"
+    case bottomLeft = "bottom_left"
+    case topRight = "top_right"
+    case topLeft = "top_left"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .bottomRight: return "右下"
+        case .bottomLeft: return "左下"
+        case .topRight: return "右上"
+        case .topLeft: return "左上"
+        }
+    }
+
+    var swiftUIAlignment: Alignment {
+        switch self {
+        case .bottomRight: return .bottomTrailing
+        case .bottomLeft: return .bottomLeading
+        case .topRight: return .topTrailing
+        case .topLeft: return .topLeading
+        }
+    }
+
+    static func displayTitle(for value: String) -> String {
+        PortraitCornerOption(rawValue: value)?.title ?? "右下"
+    }
+}
+
 /// 预览壁纸渲染：支持内置渐变和自定义导入图片壁纸。
 struct WallpaperView: View {
 

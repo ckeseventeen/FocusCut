@@ -299,16 +299,21 @@ public enum VideoExporter {
         timeline: Timeline
     ) async throws -> PCMWaveFile? {
         var sources: [AudioCrossfadeRenderer.Source] = []
+        let micGain = project.style.micMuted ? 0.0 : max(0.0, project.style.micVolume)
+        let sysGain = project.style.systemAudioMuted ? 0.0 : max(0.0, project.style.systemAudioVolume)
+
         let audioTracks = project.tracks.filter { $0.type == .microphone || $0.type == .systemAudio }
         for track in audioTracks {
+            let gain = track.type == .microphone ? micGain : sysGain
+            guard gain > 0.001 else { continue }
             let url = package.trackURL(track)
             guard FileManager.default.fileExists(atPath: url.path) else {
                 throw VideoExportError.cannotCreateWriter("缺少声明的音频轨文件：\(track.file)")
             }
             if track.file.lowercased().hasSuffix(".wav") {
-                sources.append(.init(wave: try package.loadWave(for: track), startOffsetUs: track.startOffsetUs))
+                sources.append(.init(wave: try package.loadWave(for: track), startOffsetUs: track.startOffsetUs, gain: gain))
             } else if let wave = try await AudioTrackDecoder.decode(from: url) {
-                sources.append(.init(wave: wave, startOffsetUs: track.startOffsetUs))
+                sources.append(.init(wave: wave, startOffsetUs: track.startOffsetUs, gain: gain))
             }
         }
 
@@ -318,17 +323,19 @@ public enum VideoExporter {
         }
         let primaryVisualType = [TrackType.macScreen, .iosScreen, .camera]
             .first { type in project.tracks.contains { $0.type == type && MediaTrackImageLoader.isVideoTrack($0) } }
-        for track in project.tracks where
-            [.macScreen, .iosScreen, .camera].contains(track.type)
-                && MediaTrackImageLoader.isVideoTrack(track)
-        {
-            if extractedPrimaryAudio && track.type == primaryVisualType { continue }
-            let url = package.trackURL(track)
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                throw VideoExportError.cannotCreateWriter("缺少声明的视频轨文件：\(track.file)")
-            }
-            if let wave = try await AudioTrackDecoder.decode(from: url) {
-                sources.append(.init(wave: wave, startOffsetUs: track.startOffsetUs))
+        if sysGain > 0.001 {
+            for track in project.tracks where
+                [.macScreen, .iosScreen, .camera].contains(track.type)
+                    && MediaTrackImageLoader.isVideoTrack(track)
+            {
+                if extractedPrimaryAudio && track.type == primaryVisualType { continue }
+                let url = package.trackURL(track)
+                guard FileManager.default.fileExists(atPath: url.path) else {
+                    throw VideoExportError.cannotCreateWriter("缺少声明的视频轨文件：\(track.file)")
+                }
+                if let wave = try await AudioTrackDecoder.decode(from: url) {
+                    sources.append(.init(wave: wave, startOffsetUs: track.startOffsetUs, gain: sysGain))
+                }
             }
         }
 

@@ -5,32 +5,6 @@ import os
 import FocusCutCore
 #endif
 
-/// 录制会话配置（决定启用的轨道和输出工程包）。
-public struct RecordingRequest: Sendable {
-    public let packageRoot: URL
-    public let configuration: CaptureConfiguration
-    public let includeMacScreen: Bool
-    public let includeIOSScreen: Bool
-    public let includeCamera: Bool
-    public let includeMicrophone: Bool
-
-    public init(
-        packageRoot: URL,
-        configuration: CaptureConfiguration,
-        includeMacScreen: Bool = true,
-        includeIOSScreen: Bool = false,
-        includeCamera: Bool = false,
-        includeMicrophone: Bool = true
-    ) {
-        self.packageRoot = packageRoot
-        self.configuration = configuration
-        self.includeMacScreen = includeMacScreen
-        self.includeIOSScreen = includeIOSScreen
-        self.includeCamera = includeCamera
-        self.includeMicrophone = includeMicrophone
-    }
-}
-
 /// 多源分轨采集会话协调器（D6 / D12 / D14）。
 public actor RecordingSession {
 
@@ -107,9 +81,24 @@ public actor RecordingSession {
             if request.includeMicrophone { selectedTypes.insert(.microphone) }
             guard !selectedTypes.isEmpty else { throw SessionError.noTracksSelected }
 
-            let diskReport = DiskPreflight.check(trackTypes: selectedTypes, destinationRoot: request.packageRoot)
-            guard diskReport.isSufficient else {
-                throw SessionError.diskInsufficient(diskReport)
+            let diskReport = DiskPreflight.check(
+                trackTypes: selectedTypes,
+                destinationRoot: request.packageRoot,
+                durationMinutes: request.preflightDurationMinutes
+            )
+            if request.bypassDiskSoftWarning {
+                guard diskReport.availableBytes >= AppConstants.minimumRecordingDiskBytes else {
+                    throw SessionError.diskInsufficient(DiskPreflightReport(
+                        estimatedMinutes: 1,
+                        bytesPerMinute: diskReport.bytesPerMinute,
+                        requiredBytes: AppConstants.minimumRecordingDiskBytes,
+                        availableBytes: diskReport.availableBytes
+                    ))
+                }
+            } else {
+                guard diskReport.isSufficient else {
+                    throw SessionError.diskInsufficient(diskReport)
+                }
             }
 
             let package = ProjectPackage(root: request.packageRoot)
@@ -129,11 +118,11 @@ public actor RecordingSession {
                     wallpaper: "gradient_midnight",
                     paddingPx: 64,
                     cornerRadiusPx: 20,
-                    portraitMode: "blur_background",
+                    portraitMode: request.includeCamera ? "blur_background" : "off",
                     iosBezelEnabled: request.includeIOSScreen,
-                    cursorEnabled: true,
-                    clickEffectEnabled: true,
-                    keystrokeOverlayEnabled: request.configuration.recordKeystrokes
+                    cursorEnabled: request.configuration.hideSystemCursor,
+                    clickEffectEnabled: request.configuration.hideSystemCursor,
+                    keystrokeOverlayEnabled: request.configuration.recordKeystrokes && request.configuration.hideSystemCursor
                 ),
                 tracks: initialTracks,
                 sourceDurationUs: 0

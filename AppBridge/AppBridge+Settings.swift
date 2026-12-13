@@ -1,6 +1,7 @@
 import Foundation
+import AppKit
 
-/// 云端大模型设置与系统钥匙串存取桥接（D11 / D15）。
+/// 云端大模型与离线语音转写设置桥接（D11 / D15）。
 @MainActor
 extension AppRuntimeBridge {
 
@@ -10,11 +11,18 @@ extension AppRuntimeBridge {
             ?? AppConstants.defaultLLMEndpoint
         let storedModel = defaults.string(forKey: AppConstants.llmModelDefaultsKey)
             ?? AppConstants.defaultLLMModel
+        let storedLanguage = defaults.string(forKey: AppConstants.transcriptionLanguageDefaultsKey) ?? "zh-CN"
+        let storedBin = defaults.string(forKey: AppConstants.whisperBinaryPathDefaultsKey) ?? ""
+        let storedModelPath = defaults.string(forKey: AppConstants.whisperModelPathDefaultsKey) ?? ""
         let existingKey = KeychainAPIKeyStore.load()
+
         let model = LLMSettingsModel(
             endpointURLString: storedEndpoint,
             modelName: storedModel,
-            hasSavedAPIKey: existingKey?.isEmpty == false
+            hasSavedAPIKey: existingKey?.isEmpty == false,
+            transcriptionLanguage: storedLanguage,
+            whisperBinaryPath: storedBin,
+            whisperModelPath: storedModelPath
         )
         bindLLMSettingsCallbacks(to: model)
         return model
@@ -45,6 +53,34 @@ extension AppRuntimeBridge {
             } catch {
                 return .failure(error)
             }
+        }
+
+        model.onSaveTranscription = { language, binPath, modelPath in
+            let defaults = UserDefaults.standard
+            defaults.set(language, forKey: AppConstants.transcriptionLanguageDefaultsKey)
+            defaults.set(binPath, forKey: AppConstants.whisperBinaryPathDefaultsKey)
+            defaults.set(modelPath, forKey: AppConstants.whisperModelPathDefaultsKey)
+            return .success("语音转写配置已保存")
+        }
+
+        model.onBrowseWhisperBinary = {
+            let panel = NSOpenPanel()
+            panel.title = "选择 whisper-cli 可执行文件"
+            panel.prompt = "选择"
+            panel.allowsMultipleSelection = false
+            panel.canChooseDirectories = false
+            guard panel.runModal() == .OK else { return nil }
+            return panel.url?.path
+        }
+
+        model.onBrowseWhisperModel = {
+            let panel = NSOpenPanel()
+            panel.title = "选择 Whisper 模型文件（.bin）"
+            panel.prompt = "选择"
+            panel.allowsMultipleSelection = false
+            panel.canChooseDirectories = false
+            guard panel.runModal() == .OK else { return nil }
+            return panel.url?.path
         }
     }
 

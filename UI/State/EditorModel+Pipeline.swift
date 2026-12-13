@@ -16,6 +16,10 @@ extension EditorModel {
         setPreviewImageSilently(image)
     }
 
+    func updateWaveformBins(_ bins: [Float]) {
+        setWaveformBinsSilently(bins)
+    }
+
     func replaceTranscript(_ updated: Transcript) {
         setTranscriptSilently(updated)
     }

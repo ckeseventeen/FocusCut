@@ -102,6 +102,7 @@ final class AppRuntimeBridge {
     func applyCatalog(displays: [DisplayDescriptor], windows: [WindowDescriptor]) {
         availableDisplays = displays
         availableWindows = windows
+        syncRecorderDeviceCatalog()
     }
 
     func applyAVDevices(
@@ -112,11 +113,7 @@ final class AppRuntimeBridge {
         availableIOSDevices = ios
         availableCameras = cameras
         availableMicrophones = microphones
-        recorderModel.syncDevices(
-            ios: ios.first?.name,
-            camera: cameras.first?.name,
-            microphone: microphones.first?.name
-        )
+        syncRecorderDeviceCatalog()
     }
 
     func cancelActiveEditorTasks() {
@@ -139,38 +136,7 @@ final class AppRuntimeBridge {
         previewAudioPlayer.pause()
     }
 
-    // MARK: - 工程包管理
-
-    func refreshProjectList() {
-        let manager = FileManager.default
-        guard let urls = try? manager.contentsOfDirectory(
-            at: workspaceDirectory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            projectListModel.replaceAll([])
-            return
-        }
-
-        var summaries: [ProjectSummary] = []
-        for url in urls where url.pathExtension == "focuscut" {
-            let pkg = ProjectPackage(root: url)
-            guard let project = try? pkg.loadProject() else { continue }
-            summaries.append(ProjectSummary(
-                id: url.path,
-                name: url.deletingPathExtension().lastPathComponent,
-                createdAt: project.createdAt,
-                durationUs: project.sourceDurationUs,
-                trackCount: project.tracks.count,
-                state: project.state,
-                packageURL: url
-            ))
-        }
-        summaries.sort { $0.createdAt > $1.createdAt }
-        projectListModel.replaceAll(summaries)
-    }
-
-    func openProject(at url: URL, initialPlayheadUs: Int64 = 0) {
+    func openProject(at url: URL, initialPlayheadUs: Int64 = 0, autoTranscribe: Bool = false) {
         openProjectTask?.cancel()
         cancelActiveEditorTasks()
         let pkg = ProjectPackage(root: url)
@@ -191,7 +157,6 @@ final class AppRuntimeBridge {
                     return
                 }
 
-                // D4：打开工程时核验原始素材 SHA-256 只读清单（存在时强校验）。
                 var integrityWarning: String?
                 if FileManager.default.fileExists(atPath: MediaIntegrity.manifestURL(in: pkg).path) {
                     do {
@@ -221,16 +186,11 @@ final class AppRuntimeBridge {
                     transcript = Transcript(language: "zh", model: "none", words: [])
                 }
 
-                let events: [MouseEvent]
-                if FileManager.default.fileExists(atPath: pkg.mouseEventsJSONL.path) {
-                    events = try pkg.loadMouseEvents()
-                } else {
-                    events = []
-                }
+                let events: [MouseEvent] = FileManager.default.fileExists(atPath: pkg.mouseEventsJSONL.path)
+                    ? (try pkg.loadMouseEvents()) : []
 
                 let loadState: EditorModel.LoadState = transcript.words.isEmpty && transcript.silences.isEmpty
-                    ? .empty
-                    : .ready
+                    ? .empty : .ready
 
                 let model = EditorModel(
                     project: project,
@@ -251,14 +211,28 @@ final class AppRuntimeBridge {
                 if initialPlayheadUs > 0 {
                     model.playheadUs = min(initialPlayheadUs, project.sourceDurationUs)
                 }
-                self.previewAudioPlayer.load(package: pkg, project: project)
+                self.previewAudioPlayer.load(
+                    package: pkg,
+                    project: project,
+                    style: model.style,
+                    globalMuted: self.isPreviewMuted
+                )
 
                 self.editingPackage = pkg
                 self.editorModel = model
-                self.exportModel = ExportModel(timelineDurationUs: model.timelineDurationUs)
+                let defaultDest = self.defaultExportURL(for: pkg, spec: .hd1080)
+                self.exportModel = ExportModel(
+                    timelineDurationUs: model.timelineDurationUs,
+                    destinationURL: defaultDest
+                )
                 self.bindEditorAndExportCallbacks()
+                self.loadWaveformAsync(for: pkg, project: project, into: model)
                 self.schedulePreviewRender()
                 self.requestOpenEditorWindow()
+
+                if autoTranscribe && transcript.words.isEmpty {
+                    self.runTranscription()
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -279,51 +253,5 @@ final class AppRuntimeBridge {
             audioFadeUs: AppConstants.audioCrossfadeUs
         )
         return Timeline(segments: [seg], zooms: [])
-    }
-
-    private func bindProjectListCallbacks() {
-        projectListModel.onOpenProject = { [weak self] summary in
-            guard let self, let url = summary.packageURL else { return }
-            self.openProject(at: url)
-        }
-        projectListModel.onOpenProjectFromDisk = { [weak self] in
-            self?.presentOpenProjectPanel()
-        }
-        projectListModel.onDropURLs = { [weak self] urls in
-            self?.handleDroppedURLs(urls)
-        }
-        projectListModel.onRevealProject = { summary in
-            guard let url = summary.packageURL else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        }
-        projectListModel.onRecoverProject = { [weak self] summary in
-            guard let self, let url = summary.packageURL else { return }
-            Task {
-                do {
-                    _ = try await CrashRecovery.recoverIfNeeded(package: ProjectPackage(root: url))
-                    self.refreshProjectList()
-                } catch {
-                    self.projectListModel.reportError("恢复工程失败：\(error.localizedDescription)")
-                }
-            }
-        }
-        projectListModel.onDeleteProject = { [weak self] summary in
-            guard let self, let url = summary.packageURL else { return true }
-            if self.recordingPackage?.root.standardizedFileURL == url.standardizedFileURL {
-                self.projectListModel.reportError("正在录制该工程，请先停止录制后再删除")
-                return false
-            }
-            if self.editingPackage?.root.standardizedFileURL == url.standardizedFileURL {
-                self.closeCurrentProject()
-            }
-            do {
-                try FileManager.default.removeItem(at: url)
-                self.refreshProjectList()
-                return true
-            } catch {
-                self.projectListModel.reportError("删除工程失败：\(error.localizedDescription)")
-                return false
-            }
-        }
     }
 }

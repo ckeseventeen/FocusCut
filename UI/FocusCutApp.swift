@@ -173,10 +173,6 @@ private struct MenuBarExtraContent: View {
         VStack(alignment: .leading, spacing: 0) {
             MenuBarRecorderView(model: bridge.recorderModel)
 
-            if !bridge.availableWindows.isEmpty && !bridge.recorderModel.phase.isActiveSession {
-                windowControlsBar
-            }
-
             Divider()
 
             HStack(spacing: 8) {
@@ -194,47 +190,5 @@ private struct MenuBarExtraContent: View {
             .padding(.vertical, 10)
         }
         .frame(width: tokens.metrics.menuBarWidth)
-    }
-
-    private var windowControlsBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Divider()
-            HStack {
-                Text("画面范围")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Menu(bridge.recorderModel.selectedWindowTitle ?? "主显示器全屏") {
-                    Button("主显示器全屏") {
-                        bridge.recorderModel.selectCaptureWindow(id: nil, title: nil)
-                    }
-                    Divider()
-                    ForEach(bridge.availableWindows.prefix(12)) { win in
-                        Button("\(win.appName) - \(win.title)") {
-                            bridge.recorderModel.selectCaptureWindow(id: win.id, title: win.title)
-                        }
-                    }
-                }
-                .controlSize(.small)
-            }
-
-            HStack {
-                Text("排除窗口")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Menu("已排除 \(bridge.recorderModel.excludedWindowIDs.count) 个") {
-                    ForEach(bridge.availableWindows.prefix(12)) { win in
-                        let excluded = bridge.recorderModel.excludedWindowIDs.contains(win.id)
-                        Button("\(excluded ? "✓ " : "")\(win.appName) - \(win.title)") {
-                            bridge.recorderModel.toggleExcludedWindow(win.id)
-                        }
-                    }
-                }
-                .controlSize(.small)
-            }
-        }
-        .padding(.horizontal, tokens.spacing.panelPadding)
-        .padding(.bottom, 10)
     }
 }

@@ -1,0 +1,158 @@
+import Foundation
+import Testing
+
+/// 覆盖最新 P0/P1 核心工作流：多设备/规格/软磁盘绕过、缩放调长与焦点拾取、拖拽连选与改字、导出目标、工程重命名与废纸篓。
+@MainActor
+@Suite("RecorderAndLibraryTests")
+struct RecorderAndLibraryTests {
+
+    private func makeWorkspace() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-p1-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("RecorderModel: 多设备同步选择、画质规格切换与软磁盘警告放行及 500MB 底线拦截")
+    func recorderDeviceCatalogQualityAndSoftDiskBypass() {
+        let perms = Fixtures.recorder(allSelected: true).permissions
+        let sources = [
+            RecorderModel.Source(id: "mac", kind: .macScreen, device: "主屏", isSelected: true, availability: .available),
+            RecorderModel.Source(id: "cam", kind: .camera, device: "Cam A", isSelected: false, availability: .available),
+            RecorderModel.Source(id: "mic", kind: .microphone, device: "Mic A", isSelected: true, availability: .available)
+        ]
+
+        // 700MB 可用空间：高于 500MB 底线，但低于 10 分钟预检需求，应先软警告，再允许绕过
+        let softWarnModel = RecorderModel(sources: sources, permissions: perms, availableDiskBytes: 700_000_000)
+        softWarnModel.syncDeviceCatalog(
+            displays: [DeviceChoice(id: "1", name: "Built-in"), DeviceChoice(id: "2", name: "Studio Display")],
+            windows: [WindowDescriptor(id: 88, title: "Safari", appName: "Safari", bundleID: nil)],
+            ios: [],
+            cameras: [DeviceChoice(id: "c1", name: "FaceTime"), DeviceChoice(id: "c2", name: "DeskView")],
+            microphones: [DeviceChoice(id: "m1", name: "Built-in Mic"), DeviceChoice(id: "m2", name: "USB PodMic")]
+        )
+        softWarnModel.selectDevice(id: "2", for: .macScreen)
+        softWarnModel.selectDevice(id: "m2", for: .microphone)
+        #expect(softWarnModel.selectedDeviceID(for: .macScreen) == "2")
+        #expect(softWarnModel.sources.first(where: { $0.kind == .macScreen })?.device == "Studio Display")
+        #expect(softWarnModel.sources.first(where: { $0.kind == .microphone })?.device == "USB PodMic")
+
+        softWarnModel.recordingQuality = .hd1080p60
+        #expect(softWarnModel.recordingQuality.canvas == Canvas(width: 1920, height: 1080, fps: 60))
+        softWarnModel.preflightDurationMinutes = 30
+        #expect(softWarnModel.requiredDiskBytes == softWarnModel.estimatedBytesPerMinute * 30)
+
+        var startFired = 0
+        softWarnModel.onStartRecording = { startFired += 1 }
+        softWarnModel.start()
+        guard case .blocked(.diskInsufficient) = softWarnModel.phase else {
+            Issue.record("低于预检容量时应先进入磁盘预警")
+            return
+        }
+        #expect(softWarnModel.canBypassDiskWarning)
+        softWarnModel.startBypassingDiskWarning()
+        #expect(startFired == 1)
+
+        // 300MB 可用空间：低于 500MB 硬底线，不允许绕过
+        let hardBlockModel = RecorderModel(sources: sources, permissions: perms, availableDiskBytes: 300_000_000)
+        hardBlockModel.start()
+        #expect(!hardBlockModel.canBypassDiskWarning)
+        hardBlockModel.startBypassingDiskWarning()
+        guard case .blocked(.diskInsufficient) = hardBlockModel.phase else {
+            Issue.record("低于 500MB 硬底线时不得允许绕过")
+            return
+        }
+    }
+
+    @Test("EditorModel: 缩放边缘调长钳制、点击画面设焦点、范围选词与单字订正写盘")
+    func editorZoomResizeTargetPickRangeSelectionAndRenameWord() throws {
+        let ws = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: ws) }
+        let pkgRoot = ws.appendingPathComponent("EditTest.focuscut", isDirectory: true)
+        _ = try SampleGenerator.generate(at: pkgRoot)
+        let pkg = ProjectPackage(root: pkgRoot)
+        let project = try pkg.loadProject()
+        let timeline = try JSONDecoder().decode(Timeline.self, from: try pkg.loadTimelineData())
+        let transcript = try pkg.loadTranscript()
+
+        let editor = EditorModel(project: project, timeline: timeline, transcript: transcript, package: pkg)
+
+        // 先添加一个缩放，再测试边缘调长受所属 keep 段与 300ms 最小时长约束
+        let keepSeg = editor.timeline.segments.first { $0.status == .keep }!
+        editor.playheadUs = keepSeg.sourceStartUs + min(500_000, keepSeg.range.durationUs / 2)
+        editor.addZoomAtPlayhead(scale: 1.8)
+        let zoomID = try #require(editor.selectedZoomID)
+        let beforeTimeline = editor.timeline
+
+        editor.previewResizeZoom(id: zoomID, newStartUs: keepSeg.sourceStartUs - 500_000, newEndUs: nil)
+        let resizedZoom = try #require(editor.timeline.zooms.first(where: { $0.id == zoomID }))
+        #expect(resizedZoom.sourceStartUs >= keepSeg.sourceStartUs)
+        editor.previewResizeZoom(id: zoomID, newStartUs: nil, newEndUs: resizedZoom.sourceStartUs + 50_000)
+        let minZoom = try #require(editor.timeline.zooms.first(where: { $0.id == zoomID }))
+        #expect(minZoom.range.durationUs >= 300_000)
+        editor.commitZoomDrag(from: beforeTimeline)
+        #expect(editor.canUndo)
+
+        // 画布拾取焦点
+        editor.isPickingZoomTarget = true
+        editor.setActiveZoomTarget(point: TargetPoint(x: 0.25, y: 0.75))
+        #expect(!editor.isPickingZoomTarget)
+        let updatedZoom = try #require(editor.timeline.zooms.first(where: { $0.id == zoomID }))
+        #expect(abs(updatedZoom.targetPoint.x - 0.25) < 0.001)
+        #expect(abs(updatedZoom.targetPoint.y - 0.75) < 0.001)
+
+        // 拖拽划选支持正向/反向下标，右键单字改字立刻写盘
+        #expect(!editor.words.isEmpty)
+        if editor.words.count >= 4 {
+            editor.selectWordRange(from: 3, to: 1)
+            #expect(editor.selectedWordRange == 1..<4)
+        }
+        editor.renameWord(at: 0, to: "FocusCut改")
+        #expect(editor.words[0].text == "FocusCut改")
+        let diskTranscript = try pkg.loadTranscript()
+        #expect(diskTranscript.words[0].text == "FocusCut改")
+    }
+
+    @Test("ExportModel 与 AppRuntimeBridge: 导出目标路径、工程重命名、波形加载与移入废纸篓")
+    func exportDestinationAndProjectRenameTrashAndWaveform() async throws {
+        let exportModel = ExportModel(timelineDurationUs: 5_000_000)
+        let desktopMP4 = URL(fileURLWithPath: "/tmp/out.mp4")
+        exportModel.updateDestinationURL(desktopMP4)
+        #expect(exportModel.destinationURL == desktopMP4)
+        exportModel.spec = .fcpxml
+        #expect(exportModel.spec.fileExtension == "fcpxml")
+        #expect(exportModel.destinationURL?.pathExtension == "fcpxml")
+        #expect(exportModel.destinationDisplayPath == "out.fcpxml")
+
+        let ws = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: ws) }
+        let projURL = ws.appendingPathComponent("BeforeName.focuscut", isDirectory: true)
+        _ = try SampleGenerator.generate(at: projURL)
+        _ = try MediaIntegrity.recordChecksums(in: ProjectPackage(root: projURL))
+
+        let bridge = AppRuntimeBridge(workspaceDirectory: ws)
+        #expect(bridge.projectListModel.projects.count == 1)
+
+        // 重命名工程
+        let renamedOK = bridge.renameProject(at: projURL, to: "AfterName")
+        #expect(renamedOK)
+        let renamedURL = ws.appendingPathComponent("AfterName.focuscut", isDirectory: true)
+        #expect(!FileManager.default.fileExists(atPath: projURL.path))
+        #expect(FileManager.default.fileExists(atPath: renamedURL.path))
+        #expect(bridge.projectListModel.projects.first?.name == "AfterName")
+
+        // 打开工程并确认异步真实波形桶填充
+        bridge.openProject(at: renamedURL)
+        let deadline = Date().addingTimeInterval(4.0)
+        while bridge.editorModel.waveformBins.isEmpty && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(!bridge.editorModel.waveformBins.isEmpty)
+
+        // 删除工程（优先移到废纸篓，临时目录不可移则回退删除）
+        let deleted = bridge.moveProjectToTrash(renamedURL)
+        #expect(deleted)
+        #expect(!FileManager.default.fileExists(atPath: renamedURL.path))
+        #expect(bridge.projectListModel.projects.isEmpty)
+    }
+}

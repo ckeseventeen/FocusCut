@@ -7,8 +7,8 @@ struct TimelineBar: View {
 
     @Environment(\.designTokens) private var tokens
     let model: EditorModel
-    /// 拖动缩放块时记下起始位置与拖动前的时间线快照，结束时只写一次撤销快照。
-    @State private var zoomDragOrigins: [String: Int64] = [:]
+    /// 拖动/调长缩放块时记下起始区间与拖动前的时间线快照，结束时只写一次撤销快照。
+    @State private var zoomDragOriginRanges: [String: (startUs: Int64, endUs: Int64)] = [:]
     @State private var zoomDragOriginTimelines: [String: Timeline] = [:]
 
     private let headerWidth: CGFloat = 92
@@ -180,10 +180,14 @@ struct TimelineBar: View {
                 let endX = x(segment.sourceEndUs, width: width, duration: duration)
                 let segWidth = max(4, endX - startX - 3)
 
+                let safeDuration = max(1, duration)
                 TimelineSegmentCard(
                     segment: segment,
                     width: segWidth,
                     height: segmentLaneHeight,
+                    waveformBins: model.waveformBins,
+                    startFraction: Double(segment.sourceStartUs) / Double(safeDuration),
+                    endFraction: Double(segment.sourceEndUs) / Double(safeDuration),
                     onToggleLayout: { model.toggleLayout(segmentID: segment.id) },
                     onToggleCut: { model.toggleSegmentCut(segmentID: segment.id) },
                     onSplitAtPlayhead: { model.splitSegmentAtPlayhead() },
@@ -213,39 +217,79 @@ struct TimelineBar: View {
                 let endX = x(zoom.sourceEndUs, width: width, duration: duration)
                 let blockWidth = max(44, endX - startX)
 
-                TimelineZoomBlock(zoom: zoom, width: blockWidth, height: zoomLaneHeight - 6)
-                    .offset(x: startX)
-                    .contextMenu {
-                        ForEach([1.4, 1.6, 2.0, 2.4], id: \.self) { scale in
-                            Button(String(format: "缩放 %.1f×", scale)) {
-                                model.setZoomScale(id: zoom.id, scale: scale)
-                            }
-                        }
-                        Divider()
-                        Button("删除此缩放", role: .destructive) {
-                            model.deleteZoom(id: zoom.id)
+                TimelineZoomBlock(
+                    zoom: zoom,
+                    width: blockWidth,
+                    height: zoomLaneHeight - 6,
+                    isSelected: model.selectedZoomID == zoom.id,
+                    onSelect: {
+                        model.selectedZoomID = zoom.id
+                        model.playheadUs = zoom.sourceStartUs
+                    },
+                    onMoveChanged: { translationWidth in
+                        let origin = ensureZoomDragOrigin(for: zoom)
+                        let deltaUs = Int64(translationWidth / max(1, width) * CGFloat(duration))
+                        model.previewNudgeZoom(id: zoom.id, toStartUs: origin.startUs + deltaUs)
+                    },
+                    onMoveEnded: {
+                        finishZoomDrag(id: zoom.id)
+                    },
+                    onResizeLeadingChanged: { translationWidth in
+                        let origin = ensureZoomDragOrigin(for: zoom)
+                        let deltaUs = Int64(translationWidth / max(1, width) * CGFloat(duration))
+                        model.previewResizeZoom(id: zoom.id, newStartUs: origin.startUs + deltaUs, newEndUs: nil)
+                    },
+                    onResizeLeadingEnded: {
+                        finishZoomDrag(id: zoom.id)
+                    },
+                    onResizeTrailingChanged: { translationWidth in
+                        let origin = ensureZoomDragOrigin(for: zoom)
+                        let deltaUs = Int64(translationWidth / max(1, width) * CGFloat(duration))
+                        model.previewResizeZoom(id: zoom.id, newStartUs: nil, newEndUs: origin.endUs + deltaUs)
+                    },
+                    onResizeTrailingEnded: {
+                        finishZoomDrag(id: zoom.id)
+                    }
+                )
+                .offset(x: startX)
+                .contextMenu {
+                    Button("点击画面设焦点") {
+                        model.selectedZoomID = zoom.id
+                        model.playheadUs = zoom.sourceStartUs
+                        model.isPickingZoomTarget = true
+                    }
+                    Divider()
+                    ForEach([1.4, 1.6, 2.0, 2.4], id: \.self) { scale in
+                        Button(String(format: "缩放 %.1f×", scale)) {
+                            model.selectedZoomID = zoom.id
+                            model.setZoomScale(id: zoom.id, scale: scale)
                         }
                     }
-                    .gesture(
-                        DragGesture()
-                            .onChanged { value in
-                                let origin = zoomDragOrigins[zoom.id] ?? zoom.sourceStartUs
-                                if zoomDragOrigins[zoom.id] == nil {
-                                    zoomDragOrigins[zoom.id] = zoom.sourceStartUs
-                                    zoomDragOriginTimelines[zoom.id] = model.timeline
-                                }
-                                let deltaUs = Int64(value.translation.width / width * CGFloat(duration))
-                                model.previewNudgeZoom(id: zoom.id, toStartUs: origin + deltaUs)
-                            }
-                            .onEnded { _ in
-                                if let originTimeline = zoomDragOriginTimelines.removeValue(forKey: zoom.id) {
-                                    model.commitZoomDrag(from: originTimeline)
-                                }
-                                zoomDragOrigins[zoom.id] = nil
-                            }
-                    )
+                    Divider()
+                    Button("删除此缩放", role: .destructive) {
+                        model.deleteZoom(id: zoom.id)
+                    }
+                }
             }
         }
         .frame(width: width, height: zoomLaneHeight, alignment: .leading)
+    }
+
+    private func ensureZoomDragOrigin(for zoom: Zoom) -> (startUs: Int64, endUs: Int64) {
+        if let existing = zoomDragOriginRanges[zoom.id] {
+            return existing
+        }
+        let origin = (startUs: zoom.sourceStartUs, endUs: zoom.sourceEndUs)
+        zoomDragOriginRanges[zoom.id] = origin
+        zoomDragOriginTimelines[zoom.id] = model.timeline
+        model.selectedZoomID = zoom.id
+        return origin
+    }
+
+    private func finishZoomDrag(id: String) {
+        if let originTimeline = zoomDragOriginTimelines.removeValue(forKey: id) {
+            model.commitZoomDrag(from: originTimeline)
+        }
+        zoomDragOriginRanges[id] = nil
     }
 }

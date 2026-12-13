@@ -43,6 +43,9 @@ final class EditorModel {
     var pipelineMessage: String?
     var isPendingLLMConsent: Bool = false
     var isAudioMuted: Bool = false
+    private(set) var waveformBins: [Float] = []
+    var selectedZoomID: String?
+    var isPickingZoomTarget: Bool = false
 
     var onRequestTranscribe: (() -> Void)?
     var onCancelTranscribe: (() -> Void)?
@@ -52,6 +55,7 @@ final class EditorModel {
     var onPlaybackChanged: ((Bool, Int64) -> Void)?
     var onAudioSync: ((Int64) -> Void)?
     var onToggleMute: ((Bool) -> Void)?
+    var onMixChanged: ((Style, Bool) -> Void)?
 
     /// 播放头（源时间，微秒）。写入时钳制到 `[0, sourceDurationUs]`。
     var playheadUs: Int64 {
@@ -171,6 +175,12 @@ final class EditorModel {
             selectedWordRange = index..<index + 1
         }
         playheadUs = words[index].startUs
+    }
+
+    func selectWordRange(from startIndex: Int, to endIndex: Int) {
+        guard words.indices.contains(startIndex), words.indices.contains(endIndex) else { return }
+        selectionAnchor = startIndex
+        selectedWordRange = min(startIndex, endIndex)..<max(startIndex, endIndex) + 1
     }
 
     func clearSelection() {
@@ -307,6 +317,7 @@ final class EditorModel {
         guard candidate != style else { return }
         style = candidate
         onPlayheadOrStyleChanged?()
+        onMixChanged?(candidate, isAudioMuted)
     }
 
     func commitStyleDrag(from originalStyle: Style) {
@@ -318,6 +329,7 @@ final class EditorModel {
 
     func updateStyle(_ transform: (inout Style) -> Void) {
         applyEdit(style: transform)
+        onMixChanged?(style, isAudioMuted)
     }
 
     // MARK: - 转写状态
@@ -372,5 +384,9 @@ final class EditorModel {
 
     func setPipelineMessageSilently(_ message: String?) {
         pipelineMessage = message
+    }
+
+    func setWaveformBinsSilently(_ bins: [Float]) {
+        waveformBins = bins
     }
 }

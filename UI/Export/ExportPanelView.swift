@@ -49,6 +49,22 @@ struct ExportPanelView: View {
                         .foregroundStyle(.secondary)
 
                     LabeledContent("预计文件大小", value: Timecode.bytes(model.estimatedBytes))
+
+                    LabeledContent("保存位置") {
+                        HStack(spacing: 6) {
+                            Text(model.destinationDisplayPath)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Button("更改…") {
+                                model.chooseDestination()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(model.isRunning)
+                        }
+                    }
                 }
 
                 phaseSection
@@ -134,6 +150,8 @@ struct ExportPanelView: View {
                     Text(spec.detail).font(.caption).foregroundStyle(.secondary)
                 }
             }
+            LabeledContent("保存位置", value: model.destinationDisplayPath)
+                .font(.caption)
             Divider()
             screenshotPhase
             Spacer(minLength: 0)
@@ -152,7 +170,7 @@ struct ExportPanelView: View {
     private var screenshotPhase: some View {
         switch model.phase {
         case .idle:
-            Label("原始分轨素材保持只读；成片保存在工程包的 derived 目录。", systemImage: "lock.shield")
+            Label("原始分轨素材保持只读；成片默认输出到桌面或上方指定路径。", systemImage: "lock.shield")
                 .foregroundStyle(.secondary)
         case .running(let doneUs, let totalUs, let remainingUs):
             VStack(alignment: .leading, spacing: 6) {
@@ -193,7 +211,7 @@ struct ExportPanelView: View {
         case .idle:
             Section("导出说明") {
                 Label(
-                    "原始分轨素材保持只读；成片保存在工程包的 derived 目录。",
+                    "原始分轨素材保持只读；成片默认输出到桌面或上方指定路径。",
                     systemImage: "lock.shield"
                 )
                 .foregroundStyle(.secondary)

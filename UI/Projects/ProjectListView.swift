@@ -7,6 +7,9 @@ struct ProjectListView: View {
     @Environment(\.designTokens) private var tokens
     @Environment(\.isOffscreenShot) private var isOffscreenShot
     @State private var projectToDelete: ProjectSummary?
+    @State private var renamingProject: ProjectSummary?
+    @State private var renameDraft = ""
+    @State private var searchQuery = ""
     @State private var isDropTargeted = false
 
     let model: ProjectListModel
@@ -67,10 +70,13 @@ struct ProjectListView: View {
                     .buttonStyle(.bordered)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if filteredProjects.isEmpty {
+                ContentUnavailableView.search(text: searchQuery)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    Section("最近工程（\(model.projects.count)）· 支持拖入外部素材新建工程") {
-                        ForEach(model.projects) { project in
+                    Section("最近工程（\(filteredProjects.count)）· 支持拖入外部素材新建工程") {
+                        ForEach(filteredProjects) { project in
                             projectRow(project)
                                 .contentShape(Rectangle())
                                 .onTapGesture(count: 2) {
@@ -88,13 +94,17 @@ struct ProjectListView: View {
                                             model.recover(project)
                                         }
                                     }
+                                    Button("重命名…") {
+                                        renameDraft = project.name
+                                        renamingProject = project
+                                    }
                                     if project.packageURL != nil {
                                         Button("在访达中显示") {
                                             model.reveal(project)
                                         }
                                     }
                                     Divider()
-                                    Button("删除工程", role: .destructive) {
+                                    Button("移到废纸篓", role: .destructive) {
                                         projectToDelete = project
                                     }
                                 }
@@ -121,6 +131,10 @@ struct ProjectListView: View {
             isTargeted: $isDropTargeted,
             onDropProviders: handleDrop(providers:)
         ))
+        .modifier(ProjectSearchModifier(
+            isEnabled: !isOffscreenShot,
+            query: $searchQuery
+        ))
         .navigationTitle("FocusCut 工程库")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -136,15 +150,33 @@ struct ProjectListView: View {
                 }
             }
         }
+        .alert(
+            "重命名工程",
+            isPresented: Binding(
+                get: { renamingProject != nil },
+                set: { if !$0 { renamingProject = nil } }
+            )
+        ) {
+            TextField("工程名称", text: $renameDraft)
+            Button("确定") {
+                if let renamingProject {
+                    model.rename(renamingProject, to: renameDraft)
+                }
+                renamingProject = nil
+            }
+            Button("取消", role: .cancel) { renamingProject = nil }
+        } message: {
+            Text("输入新的工程显示名称。")
+        }
         .confirmationDialog(
-            "删除工程？",
+            "移到废纸篓？",
             isPresented: Binding(
                 get: { projectToDelete != nil },
                 set: { if !$0 { projectToDelete = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("删除工程", role: .destructive) {
+            Button("移到废纸篓", role: .destructive) {
                 if let projectToDelete {
                     model.remove(projectToDelete.id)
                 }
@@ -153,7 +185,7 @@ struct ProjectListView: View {
             Button("取消", role: .cancel) { projectToDelete = nil }
         } message: {
             if let projectToDelete {
-                Text("“\(projectToDelete.name)”及其录制素材将从磁盘删除。此操作无法撤销。")
+                Text("“\(projectToDelete.name)”将被移到废纸篓，可在访达废纸篓中恢复。")
             }
         }
     }
@@ -237,6 +269,12 @@ struct ProjectListView: View {
         .padding(.vertical, 6)
     }
 
+    private var filteredProjects: [ProjectSummary] {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return model.projects }
+        return model.projects.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
+
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
         let fileTypeID = UTType.fileURL.identifier
         let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(fileTypeID) }
@@ -276,6 +314,19 @@ private struct ProjectDropTargetModifier: ViewModifier {
     func body(content: Content) -> some View {
         if isEnabled {
             content.onDrop(of: [.fileURL], isTargeted: $isTargeted, perform: onDropProviders)
+        } else {
+            content
+        }
+    }
+}
+
+private struct ProjectSearchModifier: ViewModifier {
+    let isEnabled: Bool
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.searchable(text: $query, prompt: "搜索工程名称")
         } else {
             content
         }
