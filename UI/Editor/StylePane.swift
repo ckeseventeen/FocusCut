@@ -36,6 +36,8 @@ struct StylePane: View {
                 )
             }
 
+            ZoomInspectorSection(model: model)
+
             Section("画面") {
                 LabeledContent("内边距", value: "\(model.style.paddingPx) px")
                 Slider(

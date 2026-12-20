@@ -153,11 +153,27 @@ extension EditorModel {
     }
 
     func setZoomScale(id: String, scale: Double) {
-        let clamped = min(max(scale, AppConstants.zoomMinScale), SchemaLimits.scaleMax)
+        let rounded = (scale * 10).rounded() / 10
+        let clamped = min(max(rounded, AppConstants.zoomManualMinScale), AppConstants.zoomMaxScale)
         applyEdit { timeline in
             guard let idx = timeline.zooms.firstIndex(where: { $0.id == id }) else { return }
             timeline.zooms[idx].scale = clamped
         }
+    }
+
+    /// 按步长缩小（`direction < 0`）或放大（`direction > 0`）指定缩放；每次点击只留一次撤销快照。
+    func stepZoomScale(id: String, direction: Int) {
+        guard let zoom = timeline.zooms.first(where: { $0.id == id }) else { return }
+        let delta = AppConstants.zoomScaleStep * Double(direction.signum())
+        setZoomScale(id: id, scale: zoom.scale + delta)
+    }
+
+    /// 当前可编辑的缩放：优先已选中的缩放块，其次播放头所在的缩放块。
+    var activeZoom: Zoom? {
+        if let selectedZoomID, let zoom = timeline.zooms.first(where: { $0.id == selectedZoomID }) {
+            return zoom
+        }
+        return timeline.zooms.first(where: { $0.range.contains(playheadUs) })
     }
 
     /// 手动订正单个识别词并原子写盘到 `transcript.json`。

@@ -61,6 +61,36 @@ struct TimelineAndSettingsTests {
         #expect(model.timeline.zooms.count == 1)
     }
 
+    @Test("EditorModel: 缩放可逐级缩小/放大、到下限停止，且每步可撤销")
+    func zoomScaleCanStepDownAndUp() {
+        var proj = SampleSpec.project
+        proj.sourceDurationUs = 10_000_000
+        let model = EditorModel(
+            project: proj,
+            timeline: Timeline(segments: [
+                Segment(id: "seg_0001", sourceStartUs: 0, sourceEndUs: 10_000_000, status: .keep, layout: .macWithPip)
+            ]),
+            transcript: Transcript(language: "zh", model: "none", words: [])
+        )
+        model.playheadUs = 2_000_000
+        model.addZoomAtPlayhead(scale: 1.6)
+        let zoomID = model.timeline.zooms[0].id
+        #expect(model.activeZoom?.id == zoomID)
+
+        model.stepZoomScale(id: zoomID, direction: -1)
+        #expect(abs(model.timeline.zooms[0].scale - 1.4) < 1e-6)
+        model.stepZoomScale(id: zoomID, direction: -1)
+        model.stepZoomScale(id: zoomID, direction: -1)
+        model.stepZoomScale(id: zoomID, direction: -1)
+        #expect(abs(model.timeline.zooms[0].scale - AppConstants.zoomManualMinScale) < 1e-6)
+
+        model.stepZoomScale(id: zoomID, direction: 1)
+        #expect(abs(model.timeline.zooms[0].scale - 1.3) < 1e-6)
+
+        model.undo()
+        #expect(abs(model.timeline.zooms[0].scale - AppConstants.zoomManualMinScale) < 1e-6)
+    }
+
     @Test("LLMSettingsModel: 拒绝不安全明文 HTTP 外网、校验空模型名并触发保存/清除回调")
     func llmSettingsValidationAndCallbacks() {
         var saved: (String, String, String)?

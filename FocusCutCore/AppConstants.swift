@@ -71,6 +71,15 @@ public enum AppConstants {
     /// 默认缩放倍数：点击处放大到 1.6 倍。
     public static let zoomDefaultScale: Double = 1.6
 
+    /// 剪辑台手动调节缩放时允许的最小倍数（再小就等于不缩放，应直接删除该缩放）。
+    public static let zoomManualMinScale: Double = 1.1
+
+    /// 剪辑台「缩小 / 放大」按钮每次调整的倍数步长。
+    public static let zoomScaleStep: Double = 0.2
+
+    /// 剪辑台缩放快捷预设倍数。
+    public static let zoomScalePresets: [Double] = [1.2, 1.4, 1.6, 2.0, 2.4]
+
     /// 缩放推入 / 推出的过渡时长：450 毫秒。
     public static let zoomTransitionUs: Int64 = 450_000
 

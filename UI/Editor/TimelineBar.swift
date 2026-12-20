@@ -269,7 +269,18 @@ struct TimelineBar: View {
                         model.isPickingZoomTarget = true
                     }
                     Divider()
-                    ForEach([1.4, 1.6, 2.0, 2.4], id: \.self) { scale in
+                    Button("缩小", systemImage: "minus.magnifyingglass") {
+                        model.selectedZoomID = zoom.id
+                        model.stepZoomScale(id: zoom.id, direction: -1)
+                    }
+                    .disabled(zoom.scale <= AppConstants.zoomManualMinScale + 0.001)
+                    Button("放大", systemImage: "plus.magnifyingglass") {
+                        model.selectedZoomID = zoom.id
+                        model.stepZoomScale(id: zoom.id, direction: 1)
+                    }
+                    .disabled(zoom.scale >= AppConstants.zoomMaxScale - 0.001)
+                    Divider()
+                    ForEach(AppConstants.zoomScalePresets, id: \.self) { scale in
                         Button(String(format: "缩放 %.1f×", scale)) {
                             model.selectedZoomID = zoom.id
                             model.setZoomScale(id: zoom.id, scale: scale)
