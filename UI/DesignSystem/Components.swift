@@ -43,6 +43,7 @@ struct PrimaryButton: View {
     var tint: Color? = nil
     var fullWidth: Bool = true
     var compact: Bool = false
+    var controlSize: ControlSize? = nil
     let action: () -> Void
 
     var body: some View {
@@ -51,7 +52,7 @@ struct PrimaryButton: View {
                 .frame(maxWidth: fullWidth ? .infinity : nil)
         }
         .buttonStyle(.borderedProminent)
-        .controlSize(compact ? .small : .regular)
+        .controlSize(controlSize ?? (compact ? .small : .regular))
         .tint(tint ?? .accentColor)
         .disabled(!isEnabled)
     }

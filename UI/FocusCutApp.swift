@@ -89,7 +89,7 @@ struct FocusCutApp: App {
                     bridge.setRecorderWindowVisible(false)
                 }
         }
-        .defaultSize(width: 820, height: 640)
+        .defaultSize(width: 1120, height: 760)
         .windowResizability(.automatic)
 
         MenuBarExtra("FocusCut", systemImage: menuBarSymbolName) {

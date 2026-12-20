@@ -114,7 +114,7 @@ struct LiveCompositionPreviewCanvas: View {
                     .fill(model.phase.isActiveSession ? Color.red : Color.green)
                     .frame(width: 7, height: 7)
                 Text(model.phase.isActiveSession ? "实时组合录制" : "实时组合预监")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
@@ -137,9 +137,10 @@ struct LiveCompositionPreviewCanvas: View {
                 }
                 .buttonStyle(.plain)
                 .help("刷新当前屏幕与摄像头预览")
+                .accessibilityLabel("刷新预览")
             }
         }
-        .padding(8)
+        .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
@@ -150,72 +151,99 @@ struct RecorderPortraitQuickControls: View {
     let model: RecorderModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Text("背景").font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    ForEach(WallpaperOption.allCases) { option in
-                        let selected = model.previewWallpaper == option.rawValue
-                        Button {
-                            model.previewWallpaper = option.rawValue
-                        } label: {
-                            WallpaperView(name: option.rawValue)
-                                .frame(width: 34, height: 20)
-                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .stroke(selected ? tokens.palette.accent : tokens.palette.border, lineWidth: selected ? 2 : 0.75)
-                                )
+        let portraitDisabled = !model.isCameraSelected || model.previewPortraitMode == PortraitModeOption.off.rawValue
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("背景壁纸").font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        ForEach(WallpaperOption.allCases) { option in
+                            let selected = model.previewWallpaper == option.rawValue
+                            Button {
+                                model.previewWallpaper = option.rawValue
+                            } label: {
+                                VStack(spacing: 4) {
+                                    WallpaperView(name: option.rawValue)
+                                        .frame(width: 48, height: 28)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .stroke(
+                                                    selected ? tokens.palette.accent : tokens.palette.border,
+                                                    lineWidth: selected ? 2.2 : 0.75
+                                                )
+                                        )
+                                    Text(option.shortTitle)
+                                        .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? tokens.palette.accent : tokens.palette.textSecondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help(option.title)
                         }
-                        .buttonStyle(.plain)
-                        .help(option.title)
                     }
                 }
                 Spacer()
-                Toggle("镜像", isOn: Bindable(model).previewPortraitMirrored)
+                Toggle("人像镜像", isOn: Bindable(model).previewPortraitMirrored)
                     .toggleStyle(.checkbox)
-                    .font(.caption)
+                    .font(.callout)
                     .disabled(!model.isCameraSelected)
             }
 
-            HStack(spacing: 8) {
-                Picker("模式", selection: Bindable(model).previewPortraitMode) {
-                    ForEach(PortraitModeOption.allCases) { option in
-                        Text(option.shortTitle).tag(option.rawValue)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .disabled(!model.isCameraSelected)
+            Divider()
 
-                Picker("形状", selection: Bindable(model).previewPortraitShape) {
-                    ForEach(PortraitShapeOption.allCases) { shape in
-                        Text(shape.title).tag(shape.rawValue)
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("人像模式").font(.caption).foregroundStyle(.secondary)
+                    Picker("人像模式", selection: Bindable(model).previewPortraitMode) {
+                        ForEach(PortraitModeOption.allCases) { option in
+                            Text(option.shortTitle).tag(option.rawValue)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .disabled(!model.isCameraSelected)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .disabled(!model.isCameraSelected || model.previewPortraitMode == PortraitModeOption.off.rawValue)
-            }
-
-            HStack(alignment: .top, spacing: 12) {
-                PortraitPositionMatrix(
-                    selection: model.previewPortraitCorner,
-                    isDisabled: !model.isCameraSelected || model.previewPortraitMode == PortraitModeOption.off.rawValue,
-                    onSelect: { model.previewPortraitCorner = $0 }
-                )
-                .frame(width: 128)
 
                 VStack(alignment: .leading, spacing: 6) {
+                    Text("人像外形").font(.caption).foregroundStyle(.secondary)
+                    Picker("人像外形", selection: Bindable(model).previewPortraitShape) {
+                        ForEach(PortraitShapeOption.allCases) { shape in
+                            Text(shape.title).tag(shape.rawValue)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .disabled(portraitDisabled)
+                }
+            }
+
+            Divider()
+
+            HStack(alignment: .top, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("人像位置").font(.caption).foregroundStyle(.secondary)
+                    PortraitPositionMatrix(
+                        selection: model.previewPortraitCorner,
+                        isDisabled: portraitDisabled,
+                        onSelect: { model.previewPortraitCorner = $0 }
+                    )
+                }
+                .frame(width: 156)
+
+                VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("人像大小").font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Text("\(Int((model.previewPortraitScale * 100).rounded()))%")
                             .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
                     PortraitSizePresetRow(
                         currentScale: model.previewPortraitScale,
-                        isDisabled: !model.isCameraSelected || model.previewPortraitMode == PortraitModeOption.off.rawValue,
+                        isDisabled: portraitDisabled,
                         onSelect: { model.previewPortraitScale = $0 }
                     )
                     Slider(
@@ -223,11 +251,12 @@ struct RecorderPortraitQuickControls: View {
                         in: AppConstants.portraitMinScale...AppConstants.portraitMaxScale,
                         step: 0.02
                     )
-                    .disabled(!model.isCameraSelected || model.previewPortraitMode == PortraitModeOption.off.rawValue)
+                    .disabled(portraitDisabled)
+                    .accessibilityLabel("人像大小")
                 }
             }
         }
-        .padding(10)
+        .padding(16)
         .background(tokens.palette.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: tokens.radii.card, style: .continuous))
         .overlay(
