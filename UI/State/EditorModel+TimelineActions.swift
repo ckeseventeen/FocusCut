@@ -162,10 +162,26 @@ extension EditorModel {
     }
 
     /// 按步长缩小（`direction < 0`）或放大（`direction > 0`）指定缩放；每次点击只留一次撤销快照。
+    /// 缩小到 ≤ 1.0× 时直接移除该缩放块，使画面恢复原大小（同样支持 ⌘Z 撤销）。
     func stepZoomScale(id: String, direction: Int) {
         guard let zoom = timeline.zooms.first(where: { $0.id == id }) else { return }
         let delta = AppConstants.zoomScaleStep * Double(direction.signum())
-        setZoomScale(id: id, scale: zoom.scale + delta)
+        let nextScale = ((zoom.scale + delta) * 10).rounded() / 10
+        if direction < 0 && nextScale <= AppConstants.zoomMinScale + 0.001 {
+            deleteZoom(id: id)
+            return
+        }
+        setZoomScale(id: id, scale: nextScale)
+    }
+
+    /// 播放头处已有缩放则放大一档；否则在播放头处新增缩放。
+    func zoomInOrAddAtPlayhead() {
+        if let current = timeline.zooms.first(where: { $0.range.contains(playheadUs) }) {
+            selectedZoomID = current.id
+            stepZoomScale(id: current.id, direction: 1)
+        } else {
+            addZoomAtPlayhead()
+        }
     }
 
     /// 当前可编辑的缩放：优先已选中的缩放块，其次播放头所在的缩放块。

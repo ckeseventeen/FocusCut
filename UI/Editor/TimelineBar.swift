@@ -11,7 +11,7 @@ struct TimelineBar: View {
     @State private var zoomDragOriginRanges: [String: (startUs: Int64, endUs: Int64)] = [:]
     @State private var zoomDragOriginTimelines: [String: Timeline] = [:]
 
-    private let headerWidth: CGFloat = 112
+    private let headerWidth: CGFloat = 122
     private let rulerHeight: CGFloat = 26
     private let segmentLaneHeight: CGFloat = 72
     private let zoomLaneHeight: CGFloat = 40
@@ -76,19 +76,41 @@ struct TimelineBar: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(tokens.palette.textPrimary)
                 Spacer(minLength: 0)
+                let activeZoom = model.activeZoom
+                let zoomAtPlayhead = model.timeline.zooms.first(where: { $0.range.contains(model.playheadUs) })
+                let canZoomIn = zoomAtPlayhead.map { $0.scale < AppConstants.zoomMaxScale - 0.001 } ?? true
                 Button {
-                    model.addZoomAtPlayhead()
+                    if let activeZoom {
+                        model.selectedZoomID = activeZoom.id
+                        model.stepZoomScale(id: activeZoom.id, direction: -1)
+                    }
                 } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(tokens.palette.textPrimary)
-                        .frame(width: 22, height: 22)
+                    Image(systemName: "minus")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(activeZoom == nil ? tokens.palette.textWeak : tokens.palette.textPrimary)
+                        .frame(width: 20, height: 20)
                         .background(tokens.palette.controlBackground)
                         .clipShape(Circle())
                         .overlay(Circle().stroke(tokens.palette.border, lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
-                .help("在播放头处新增自动缩放")
+                .disabled(activeZoom == nil)
+                .help(activeZoom == nil ? "先选中或定位到缩放块再缩小" : "缩小缩放倍数（到 1.0× 恢复原大小）")
+
+                Button {
+                    model.zoomInOrAddAtPlayhead()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(canZoomIn ? tokens.palette.textPrimary : tokens.palette.textWeak)
+                        .frame(width: 20, height: 20)
+                        .background(tokens.palette.controlBackground)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(tokens.palette.border, lineWidth: 0.75))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canZoomIn)
+                .help(zoomAtPlayhead == nil ? "在播放头处新增自动缩放" : "放大当前缩放倍数")
             }
             .frame(height: zoomLaneHeight, alignment: .leading)
         }
@@ -273,7 +295,6 @@ struct TimelineBar: View {
                         model.selectedZoomID = zoom.id
                         model.stepZoomScale(id: zoom.id, direction: -1)
                     }
-                    .disabled(zoom.scale <= AppConstants.zoomManualMinScale + 0.001)
                     Button("放大", systemImage: "plus.magnifyingglass") {
                         model.selectedZoomID = zoom.id
                         model.stepZoomScale(id: zoom.id, direction: 1)

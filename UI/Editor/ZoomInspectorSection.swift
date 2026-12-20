@@ -23,7 +23,6 @@ struct ZoomInspectorSection: View {
 
     @ViewBuilder
     private func editor(for zoom: Zoom) -> some View {
-        let canZoomOut = zoom.scale > AppConstants.zoomManualMinScale + 0.001
         let canZoomIn = zoom.scale < AppConstants.zoomMaxScale - 0.001
 
         LabeledContent("倍数", value: String(format: "%.1f×", zoom.scale))
@@ -36,8 +35,7 @@ struct ZoomInspectorSection: View {
                 Label("缩小", systemImage: "minus.magnifyingglass")
                     .frame(maxWidth: .infinity)
             }
-            .disabled(!canZoomOut)
-            .help("缩小画面缩放倍数")
+            .help("缩小画面缩放倍数（到 1.0× 恢复原大小）")
 
             Button {
                 model.selectedZoomID = zoom.id

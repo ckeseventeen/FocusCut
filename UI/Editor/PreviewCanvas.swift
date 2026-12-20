@@ -116,9 +116,7 @@ struct PreviewCanvas: View {
     // MARK: - 底部播放控制条
 
     private var transportBar: some View {
-        let zoom = model.previewZoom(atUs: model.playheadUs)
-
-        return HStack(spacing: tokens.spacing.s) {
+        HStack(spacing: tokens.spacing.s) {
             HStack(spacing: tokens.spacing.xs) {
                 Button {
                     if let segIdx = model.currentSegmentIndex,
@@ -144,17 +142,64 @@ struct PreviewCanvas: View {
                 .buttonStyle(.plain)
                 .help("点击切换当前段落布局")
 
-                if zoom.scale > 1.02 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "plus.magnifyingglass")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(String(format: "%.1f×", zoom.scale))
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                if let activeZoom = model.activeZoom {
+                    let canZoomIn = activeZoom.scale < AppConstants.zoomMaxScale - 0.001
+                    HStack(spacing: 4) {
+                        Button {
+                            model.selectedZoomID = activeZoom.id
+                            model.stepZoomScale(id: activeZoom.id, direction: -1)
+                        } label: {
+                            Image(systemName: "minus")
+                                .font(.system(size: 9, weight: .bold))
+                                .frame(width: 16, height: 16)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("缩小缩放倍数（到 1.0× 恢复原大小）")
+
+                        Menu {
+                            Button("点击画面设焦点") {
+                                model.selectedZoomID = activeZoom.id
+                                model.playheadUs = activeZoom.sourceStartUs
+                                model.isPickingZoomTarget = true
+                            }
+                            Divider()
+                            ForEach(AppConstants.zoomScalePresets, id: \.self) { scale in
+                                Button(String(format: "缩放 %.1f×", scale)) {
+                                    model.selectedZoomID = activeZoom.id
+                                    model.setZoomScale(id: activeZoom.id, scale: scale)
+                                }
+                            }
+                            Divider()
+                            Button("删除缩放（恢复 1.0×）", role: .destructive) {
+                                model.deleteZoom(id: activeZoom.id)
+                            }
+                        } label: {
+                            Text(String(format: "%.1f×", activeZoom.scale))
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("选择缩放倍数")
+
+                        Button {
+                            model.selectedZoomID = activeZoom.id
+                            model.stepZoomScale(id: activeZoom.id, direction: 1)
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 9, weight: .bold))
+                                .frame(width: 16, height: 16)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canZoomIn)
+                        .opacity(canZoomIn ? 1 : 0.4)
+                        .help("放大缩放倍数")
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(tokens.palette.warning)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
                     .background(tokens.palette.warning.opacity(0.14))
                     .clipShape(Capsule())
                     .overlay(Capsule().stroke(tokens.palette.warning.opacity(0.32), lineWidth: 0.75))

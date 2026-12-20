@@ -61,7 +61,7 @@ struct TimelineAndSettingsTests {
         #expect(model.timeline.zooms.count == 1)
     }
 
-    @Test("EditorModel: 缩放可逐级缩小/放大、到下限停止，且每步可撤销")
+    @Test("EditorModel: 缩放可逐级缩小至恢复 1.0×、放大与新增，且每步可撤销")
     func zoomScaleCanStepDownAndUp() {
         var proj = SampleSpec.project
         proj.sourceDurationUs = 10_000_000
@@ -73,22 +73,31 @@ struct TimelineAndSettingsTests {
             transcript: Transcript(language: "zh", model: "none", words: [])
         )
         model.playheadUs = 2_000_000
-        model.addZoomAtPlayhead(scale: 1.6)
+        model.zoomInOrAddAtPlayhead()
+        #expect(model.timeline.zooms.count == 1)
         let zoomID = model.timeline.zooms[0].id
         #expect(model.activeZoom?.id == zoomID)
+        #expect(abs(model.timeline.zooms[0].scale - AppConstants.zoomDefaultScale) < 1e-6)
 
+        // 播放头已在缩放内，再次点 + 会放大一档（1.6 -> 1.8）
+        model.zoomInOrAddAtPlayhead()
+        #expect(model.timeline.zooms.count == 1)
+        #expect(abs(model.timeline.zooms[0].scale - 1.8) < 1e-6)
+
+        // 逐级缩小：1.8 -> 1.6 -> 1.4 -> 1.2 -> 1.0（移除缩放恢复原大小）
+        model.stepZoomScale(id: zoomID, direction: -1)
+        #expect(abs(model.timeline.zooms[0].scale - 1.6) < 1e-6)
         model.stepZoomScale(id: zoomID, direction: -1)
         #expect(abs(model.timeline.zooms[0].scale - 1.4) < 1e-6)
         model.stepZoomScale(id: zoomID, direction: -1)
+        #expect(abs(model.timeline.zooms[0].scale - 1.2) < 1e-6)
         model.stepZoomScale(id: zoomID, direction: -1)
-        model.stepZoomScale(id: zoomID, direction: -1)
-        #expect(abs(model.timeline.zooms[0].scale - AppConstants.zoomManualMinScale) < 1e-6)
+        #expect(model.timeline.zooms.isEmpty)
 
-        model.stepZoomScale(id: zoomID, direction: 1)
-        #expect(abs(model.timeline.zooms[0].scale - 1.3) < 1e-6)
-
+        // ⌘Z 撤销可恢复 1.2× 缩放
         model.undo()
-        #expect(abs(model.timeline.zooms[0].scale - AppConstants.zoomManualMinScale) < 1e-6)
+        #expect(model.timeline.zooms.count == 1)
+        #expect(abs(model.timeline.zooms[0].scale - 1.2) < 1e-6)
     }
 
     @Test("LLMSettingsModel: 拒绝不安全明文 HTTP 外网、校验空模型名并触发保存/清除回调")
