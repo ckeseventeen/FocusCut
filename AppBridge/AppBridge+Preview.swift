@@ -214,12 +214,23 @@ extension AppRuntimeBridge {
             return
         }
         do {
+            let fm = FileManager.default
+            let previousTimelineData = fm.fileExists(atPath: pkg.timelineJSON.path) ? (try? pkg.loadTimelineData()) : nil
             let report = try RoughCutService.runScriptAlignedRoughCut(package: pkg)
-            let decoded = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
-            let transcript = try pkg.loadTranscript()
-            editorModel.replaceTranscript(transcript)
-            editorModel.replaceTimelineFromDisk(decoded)
-            schedulePreviewRender()
+            if fm.fileExists(atPath: pkg.transcriptJSON.path) {
+                let transcript = try pkg.loadTranscript()
+                if transcript != editorModel.transcript {
+                    editorModel.replaceTranscript(transcript)
+                }
+            }
+            if fm.fileExists(atPath: pkg.timelineJSON.path) {
+                let newTimelineData = try pkg.loadTimelineData()
+                if newTimelineData != previousTimelineData {
+                    let decoded = try JSONDecoder().decode(Timeline.self, from: newTimelineData)
+                    editorModel.replaceTimelineFromDisk(decoded)
+                    schedulePreviewRender()
+                }
+            }
             editorModel.reportPipelineError(report.summary)
         } catch {
             editorModel.reportPipelineError(error.localizedDescription)

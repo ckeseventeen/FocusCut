@@ -57,8 +57,46 @@ public actor ScreenCaptureSource {
         case alreadyRunning
     }
 
-    private var stream: SCStream?
-    private var delegate: StreamDelegate?
+    private enum SessionState {
+        case idle
+        case starting
+        case running(ActiveSession)
+    }
+
+    private struct ActiveSession: Sendable {
+        let stopSignal: @Sendable () -> Void
+        let finishedTask: Task<Result<Void, Error>, Never>
+    }
+
+    private final class StopGate: Sendable {
+        private struct State: Sendable {
+            var stopped = false
+            var continuation: CheckedContinuation<Void, Never>?
+        }
+        private let lock = OSAllocatedUnfairLock(initialState: State())
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                let ready = lock.withLock { state -> Bool in
+                    if state.stopped { return true }
+                    state.continuation = continuation
+                    return false
+                }
+                if ready { continuation.resume() }
+            }
+        }
+
+        func signal() {
+            let cont = lock.withLock { state -> CheckedContinuation<Void, Never>? in
+                state.stopped = true
+                defer { state.continuation = nil }
+                return state.continuation
+            }
+            cont?.resume()
+        }
+    }
+
+    private var sessionState: SessionState = .idle
     private let timing: TrackTimingController
 
     public init(sessionStartHostUs: Int64) {
@@ -121,51 +159,110 @@ public actor ScreenCaptureSource {
         configuration: CaptureConfiguration,
         onPreviewFrame: (@Sendable (CGImage) -> Void)? = nil
     ) async throws -> CGRect {
-        guard stream == nil else { throw CaptureError.alreadyRunning }
+        guard case .idle = sessionState else { throw CaptureError.alreadyRunning }
+        sessionState = .starting
+        do {
+            let (captureRect, session) = try await Self.startSession(
+                outputURL: outputURL,
+                configuration: configuration,
+                timing: timing,
+                onPreviewFrame: onPreviewFrame
+            )
+            sessionState = .running(session)
+            return captureRect
+        } catch {
+            sessionState = .idle
+            throw error
+        }
+    }
 
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let resolved = try Self.resolveFilter(
-            scope: configuration.scope,
-            excludedWindowIDs: configuration.excludedWindowIDs,
-            in: content,
-            maxCanvas: configuration.canvas
-        )
+    nonisolated private static func startSession(
+        outputURL: URL,
+        configuration: CaptureConfiguration,
+        timing: TrackTimingController,
+        onPreviewFrame: (@Sendable (CGImage) -> Void)?
+    ) async throws -> (CGRect, ActiveSession) {
+        let gate = StopGate()
+        var finishedTask: Task<Result<Void, Error>, Never>?
+        let captureRect = try await withCheckedThrowingContinuation { (startCont: CheckedContinuation<CGRect, Error>) in
+            finishedTask = Task.detached {
+                var didResumeStart = false
+                do {
+                    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    let resolved = try resolveFilter(
+                        scope: configuration.scope,
+                        excludedWindowIDs: configuration.excludedWindowIDs,
+                        in: content,
+                        maxCanvas: configuration.canvas
+                    )
 
-        let streamConfig = SCStreamConfiguration()
-        streamConfig.width = max(2, resolved.targetWidth - (resolved.targetWidth % 2))
-        streamConfig.height = max(2, resolved.targetHeight - (resolved.targetHeight % 2))
-        streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, configuration.canvas.fps)))
-        streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
-        streamConfig.showsCursor = !configuration.hideSystemCursor
-        streamConfig.capturesAudio = configuration.captureSystemAudio
-        streamConfig.excludesCurrentProcessAudio = true
-        streamConfig.sampleRate = AppConstants.defaultAudioSampleRate
-        streamConfig.channelCount = 2
-        if let streamSourceRect = resolved.sourceRect {
-            streamConfig.sourceRect = streamSourceRect
+                    let streamConfig = SCStreamConfiguration()
+                    streamConfig.width = max(2, resolved.targetWidth - (resolved.targetWidth % 2))
+                    streamConfig.height = max(2, resolved.targetHeight - (resolved.targetHeight % 2))
+                    streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, configuration.canvas.fps)))
+                    streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
+                    streamConfig.showsCursor = !configuration.hideSystemCursor
+                    streamConfig.capturesAudio = configuration.captureSystemAudio
+                    streamConfig.excludesCurrentProcessAudio = true
+                    streamConfig.sampleRate = AppConstants.defaultAudioSampleRate
+                    streamConfig.channelCount = 2
+                    if let streamSourceRect = resolved.sourceRect {
+                        streamConfig.sourceRect = streamSourceRect
+                    }
+
+                    let movieWriter = try FragmentedMovieWriter(
+                        outputURL: outputURL,
+                        width: streamConfig.width,
+                        height: streamConfig.height,
+                        fps: configuration.canvas.fps,
+                        includeAudio: configuration.captureSystemAudio,
+                        timing: timing
+                    )
+                    let queue = DispatchQueue(label: "local.focuscut.screencapture.writer")
+                    let handler = ScreenCaptureStreamDelegate(writer: movieWriter, queue: queue, onPreviewFrame: onPreviewFrame)
+                    let scStream = SCStream(filter: resolved.filter, configuration: streamConfig, delegate: handler)
+
+                    try scStream.addStreamOutput(handler, type: .screen, sampleHandlerQueue: queue)
+                    if configuration.captureSystemAudio {
+                        try scStream.addStreamOutput(handler, type: .audio, sampleHandlerQueue: queue)
+                    }
+
+                    try await scStream.startCapture()
+                    didResumeStart = true
+                    startCont.resume(returning: resolved.captureRect)
+
+                    await gate.wait()
+
+                    var stopError: Error?
+                    do {
+                        try await scStream.stopCapture()
+                    } catch {
+                        stopError = error
+                    }
+                    await withCheckedContinuation { (finishCont: CheckedContinuation<Void, Never>) in
+                        handler.finish {
+                            finishCont.resume()
+                        }
+                    }
+                    try handler.verifyWriter()
+                    if let stopError {
+                        throw stopError
+                    }
+                    return .success(())
+                } catch {
+                    if !didResumeStart {
+                        startCont.resume(throwing: error)
+                    }
+                    return .failure(error)
+                }
+            }
         }
 
-        let movieWriter = try FragmentedMovieWriter(
-            outputURL: outputURL,
-            width: streamConfig.width,
-            height: streamConfig.height,
-            fps: configuration.canvas.fps,
-            includeAudio: configuration.captureSystemAudio,
-            timing: timing
+        let session = ActiveSession(
+            stopSignal: { gate.signal() },
+            finishedTask: finishedTask ?? Task { .success(()) }
         )
-        let queue = DispatchQueue(label: "local.focuscut.screencapture.writer")
-        let handler = StreamDelegate(writer: movieWriter, queue: queue, onPreviewFrame: onPreviewFrame)
-        let scStream = SCStream(filter: resolved.filter, configuration: streamConfig, delegate: handler)
-
-        try scStream.addStreamOutput(handler, type: .screen, sampleHandlerQueue: queue)
-        if configuration.captureSystemAudio {
-            try scStream.addStreamOutput(handler, type: .audio, sampleHandlerQueue: queue)
-        }
-
-        try await scStream.startCapture()
-        self.delegate = handler
-        self.stream = scStream
-        return resolved.captureRect
+        return (captureRect, session)
     }
 
     private struct ResolvedFilter {
@@ -251,95 +348,18 @@ public actor ScreenCaptureSource {
     }
 
     public func stop() async throws -> Int64 {
-        var stopError: Error?
-        if let stream {
-            do {
-                try await stream.stopCapture()
-            } catch {
-                stopError = error
-            }
-        }
-        stream = nil
-        if let delegate {
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                delegate.finish {
-                    cont.resume()
-                }
-            }
-            defer { self.delegate = nil }
-            try delegate.verifyWriter()
-        }
-        if let stopError {
-            throw stopError
+        if case .running(let session) = sessionState {
+            sessionState = .idle
+            session.stopSignal()
+            let result = await session.finishedTask.value
+            try result.get()
+        } else {
+            sessionState = .idle
         }
         return timing.startOffsetUs
     }
 
     public var startOffsetUs: Int64 {
         timing.startOffsetUs
-    }
-}
-
-private final class StreamDelegate: NSObject, SCStreamOutput, SCStreamDelegate {
-    private static let logger = Logger(subsystem: "local.focuscut.capture", category: "ScreenCaptureSource")
-
-    private let writer: FragmentedMovieWriter
-    private let queue: DispatchQueue
-    private let previewDownscaler = PreviewFrameDownscaler(minIntervalUs: 200_000, maxWidth: 480)
-    private let onPreviewFrame: (@Sendable (CGImage) -> Void)?
-
-    init(
-        writer: FragmentedMovieWriter,
-        queue: DispatchQueue,
-        onPreviewFrame: (@Sendable (CGImage) -> Void)?
-    ) {
-        self.writer = writer
-        self.queue = queue
-        self.onPreviewFrame = onPreviewFrame
-    }
-
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
-        switch type {
-        case .screen:
-            // ScreenCaptureKit 在静止或启动时会发 .idle/.blank/.started 等无图像状态帧，必须过滤。
-            guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-                  let rawStatus = attachments.first?[.status] as? Int,
-                  let status = SCFrameStatus(rawValue: rawStatus),
-                  status == .complete,
-                  let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-                return
-            }
-            writer.appendVideo(sampleBuffer)
-            if let onPreviewFrame, let image = previewDownscaler.makeImage(from: pb) {
-                onPreviewFrame(image)
-            }
-        case .audio:
-            writer.appendAudio(sampleBuffer)
-        case .microphone:
-            break
-        @unknown default:
-            break
-        }
-    }
-
-    func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        let message = error.localizedDescription
-        Self.logger.error("ScreenCaptureKit 流异常中断：\(message, privacy: .public)")
-        queue.sync {
-            writer.recordExternalError("屏幕采集意外中断：\(message)")
-        }
-    }
-
-    func finish(completion: @escaping @Sendable () -> Void) {
-        queue.sync {
-            writer.finish(completion: completion)
-        }
-    }
-
-    func verifyWriter() throws {
-        try queue.sync {
-            try writer.verifyStatus()
-        }
     }
 }

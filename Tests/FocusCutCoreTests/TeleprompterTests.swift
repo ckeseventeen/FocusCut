@@ -80,4 +80,39 @@ struct TeleprompterTests {
         #expect(loadedDoc == doc)
         #expect(loadedTelemetry == telemetry)
     }
+
+    @Test("累计转写流滑窗：不会因旧句锚点反复命中而卡死在 tracking，且支持重置续接")
+    func cumulativeTranscriptHoldReentryAndReset() {
+        let md = """
+        # 开场
+        先打开 ScreenCaptureKit 进行分轨录屏。
+        接下来介绍 Vision 本地人像抠图效果。
+        最后把决策原子写入 timeline.json 完成导出。
+        """
+        let doc = ScriptDocument.parse(markdown: md, mode: .script)
+        var engine = PrompterAlignmentEngine(document: doc, startTimeUs: 0)
+
+        let t1 = "先打开 ScreenCaptureKit 进行分轨录屏"
+        let r1 = engine.processCumulativeTranscript(t1, atUs: 1_000_000)
+        #expect(r1.didAdvance == true)
+        #expect(engine.state == .tracking(sentenceIndex: 1))
+
+        // 累计全文仍包含第 1 句锚点，但新增内容全是自由发挥（短插话 + 超过 2.5s）。
+        let t2 = t1 + "顺便聊聊今天咖啡不错"
+        let r2 = engine.processCumulativeTranscript(t2, atUs: 4_000_000)
+        #expect(r2.didAdvance == false)
+        #expect(engine.state.isHoldingOffScript == true)
+        #expect(engine.state.currentSentenceIndex == 1)
+
+        // 说回第 3 句时立即回接并记录自由发挥区间。
+        let t3 = t2 + "最后写入 timeline.json 完成导出"
+        let r3 = engine.processCumulativeTranscript(t3, atUs: 7_500_000)
+        #expect(r3.didReenterFromOffScript == true)
+        #expect(engine.state == .tracking(sentenceIndex: 2))
+
+        // 模拟语音会话重启重置游标后，仍能处理新的累计流。
+        engine.resetSpeechStream()
+        let r4 = engine.processCumulativeTranscript("这里继续自由补充一点背景", atUs: 11_000_000)
+        #expect(r4.state.isHoldingOffScript == true)
+    }
 }

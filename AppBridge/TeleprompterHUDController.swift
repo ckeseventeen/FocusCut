@@ -9,6 +9,7 @@ import AppKit
 final class TeleprompterHUDController {
 
     private var panel: NSPanel?
+    private var hasPositionedOnce = false
 
     var isVisible: Bool {
         panel?.isVisible ?? false
@@ -25,12 +26,11 @@ final class TeleprompterHUDController {
             height: AppConstants.prompterHUDDefaultHeight
         )
         if let existing = panel {
-            existing.contentView = NSHostingView(
-                rootView: TeleprompterHUDView(model: model, onClose: onClose)
-                    .environment(\.designTokens, DesignTokens.macNative)
-            )
-            existing.ignoresMouseEvents = model.isClickThroughEnabled
-            positionUnderTopCamera(existing, size: size)
+            syncInteractionMode(isClickThrough: model.isClickThroughEnabled)
+            if !hasPositionedOnce {
+                positionUnderTopCamera(existing, size: size)
+                hasPositionedOnce = true
+            }
             if !existing.isVisible {
                 existing.orderFrontRegardless()
             }
@@ -60,6 +60,7 @@ final class TeleprompterHUDController {
         )
 
         positionUnderTopCamera(newPanel, size: size)
+        hasPositionedOnce = true
         self.panel = newPanel
         newPanel.orderFrontRegardless()
     }

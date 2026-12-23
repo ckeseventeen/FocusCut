@@ -10,10 +10,12 @@ extension AppRuntimeBridge {
         }
         recorderModel.onPauseRecording = { [weak self] in
             guard let self else { return }
+            self.pauseTeleprompterForRecording()
             Task { await self.recordingSession.pause() }
         }
         recorderModel.onResumeRecording = { [weak self] in
             guard let self else { return }
+            self.resumeTeleprompterForRecording()
             Task { await self.recordingSession.resume() }
         }
         recorderModel.onStopRecording = { [weak self] in
@@ -136,6 +138,7 @@ extension AppRuntimeBridge {
                 return pkg
             } catch {
                 self.recordingPackage = nil
+                self.pauseTeleprompterForRecording()
                 self.recorderModel.failWithMessage("启动录制失败：\(error.localizedDescription)")
                 self.hideFloatingHUDOnRecordingEnd()
                 return nil

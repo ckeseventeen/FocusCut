@@ -244,10 +244,17 @@ struct TimelineBar: View {
                         .stroke(tokens.palette.border, lineWidth: 0.75)
                 )
 
-            ForEach(model.timeline.zooms, id: \.id) { zoom in
+            let sortedZooms = model.timeline.zooms.sorted { $0.sourceStartUs < $1.sourceStartUs }
+            ForEach(Array(sortedZooms.enumerated()), id: \.element.id) { index, zoom in
                 let startX = x(zoom.sourceStartUs, width: width, duration: duration)
                 let endX = x(zoom.sourceEndUs, width: width, duration: duration)
-                let blockWidth = max(44, endX - startX)
+                let nextStartX = (index + 1 < sortedZooms.count)
+                    ? x(sortedZooms[index + 1].sourceStartUs, width: width, duration: duration)
+                    : width
+                let available = min(width - startX, nextStartX - startX - 2)
+                let maxVisualWidth = max(4, available)
+                let preferredMinWidth = min(32, maxVisualWidth)
+                let blockWidth = min(max(endX - startX, preferredMinWidth), maxVisualWidth)
 
                 TimelineZoomBlock(
                     zoom: zoom,

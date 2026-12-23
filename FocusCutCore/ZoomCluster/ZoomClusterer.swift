@@ -137,7 +137,7 @@ public enum ZoomClusterer {
 
         for candidate in candidates {
             let range = TimeRange(startUs: candidate.startUs, endUs: candidate.endUs)
-            let adjustedTarget = adjustTarget(candidate.target, avoiding: portraitAvoidance)
+            let adjustedTarget = adjustTarget(candidate.target, scale: clampedScale, avoiding: portraitAvoidance)
             if let keepRanges, let keepIndex = candidate.keepIndex {
                 let keep = keepRanges[keepIndex]
                 let clippedStart = max(range.startUs, keep.startUs)
@@ -194,10 +194,13 @@ public enum ZoomClusterer {
 
     private static func adjustTarget(
         _ point: TargetPoint,
+        scale: Double,
         avoiding avoidance: PortraitAvoidance?
     ) -> TargetPoint {
-        guard let avoidance else { return point }
-        let margin = 0.055
+        guard let avoidance, scale > 1.001 else { return point }
+        // 与 FrameCanvasRenderer.portraitRect 保持一致：水平边距按 16:9 宽高比换算。
+        let marginY = 0.055
+        let marginX = 0.055 * (9.0 / 16.0)
         let w = avoidance.normalizedWidth
         let h = avoidance.normalizedHeight
 
@@ -207,46 +210,71 @@ public enum ZoomClusterer {
         let maxY: Double
         switch avoidance.corner {
         case "top_left":
-            minX = margin; maxX = min(1.0, margin + w)
-            minY = margin; maxY = min(1.0, margin + h)
+            minX = marginX; maxX = min(1.0, marginX + w)
+            minY = marginY; maxY = min(1.0, marginY + h)
         case "top_right":
-            minX = max(0.0, 1.0 - margin - w); maxX = 1.0 - margin
-            minY = margin; maxY = min(1.0, margin + h)
+            minX = max(0.0, 1.0 - marginX - w); maxX = 1.0 - marginX
+            minY = marginY; maxY = min(1.0, marginY + h)
         case "center_left":
-            minX = margin; maxX = min(1.0, margin + w)
+            minX = marginX; maxX = min(1.0, marginX + w)
             minY = max(0.0, 0.5 - h * 0.5); maxY = min(1.0, 0.5 + h * 0.5)
         case "center_right":
-            minX = max(0.0, 1.0 - margin - w); maxX = 1.0 - margin
+            minX = max(0.0, 1.0 - marginX - w); maxX = 1.0 - marginX
             minY = max(0.0, 0.5 - h * 0.5); maxY = min(1.0, 0.5 + h * 0.5)
         case "bottom_left":
-            minX = margin; maxX = min(1.0, margin + w)
-            minY = max(0.0, 1.0 - margin - h); maxY = 1.0 - margin
+            minX = marginX; maxX = min(1.0, marginX + w)
+            minY = max(0.0, 1.0 - marginY - h); maxY = 1.0 - marginY
         default:
-            minX = max(0.0, 1.0 - margin - w); maxX = 1.0 - margin
-            minY = max(0.0, 1.0 - margin - h); maxY = 1.0 - margin
+            minX = max(0.0, 1.0 - marginX - w); maxX = 1.0 - marginX
+            minY = max(0.0, 1.0 - marginY - h); maxY = 1.0 - marginY
         }
 
         guard point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY else {
             return point
         }
 
-        // 始终向画布中心安全区推离，避免把缩放焦点推向屏幕边缘留白。
-        var nx = point.x
-        var ny = point.y
+        // FrameCanvasRenderer.applyZoom / SwiftUI scaleEffect 的渲染公式：p' = s * p - (s - 1) * T。
+        // 反解使渲染点 p' 离开人像遮挡区并朝画布中心移动的锚点 T = (s * p - desired) / (s - 1)。
         let preferLeft = avoidance.corner.hasSuffix("right")
         let preferUp = avoidance.corner.hasPrefix("bottom")
-        let horizDist = preferLeft ? abs(point.x - minX) : abs(maxX - point.x)
-        let vertDist = preferUp ? abs(point.y - minY) : abs(maxY - point.y)
+        let desiredX = preferLeft ? (minX - 0.02) : (maxX + 0.02)
+        let desiredY = preferUp ? (minY - 0.02) : (maxY + 0.02)
 
-        if avoidance.corner.hasPrefix("center") || horizDist <= vertDist {
-            nx = preferLeft ? (minX - 0.02) : (maxX + 0.02)
-        } else {
-            ny = preferUp ? (minY - 0.02) : (maxY + 0.02)
+        func clampUnit(_ v: Double) -> Double {
+            min(max(SchemaLimits.targetPointMin, v), SchemaLimits.targetPointMax)
         }
 
-        return TargetPoint(
-            x: min(max(SchemaLimits.targetPointMin, nx), SchemaLimits.targetPointMax),
-            y: min(max(SchemaLimits.targetPointMin, ny), SchemaLimits.targetPointMax)
-        )
+        let tx = clampUnit((scale * point.x - desiredX) / (scale - 1.0))
+        let ty = clampUnit((scale * point.y - desiredY) / (scale - 1.0))
+        let rx = scale * point.x - (scale - 1.0) * tx
+        let ry = scale * point.y - (scale - 1.0) * ty
+        let txClears = preferLeft ? rx <= minX : rx >= maxX
+        let tyClears = preferUp ? ry <= minY : ry >= maxY
+
+        let finalX: Double
+        let finalY: Double
+        if avoidance.corner.hasPrefix("center") {
+            finalX = tx
+            finalY = point.y
+        } else if txClears && tyClears {
+            if abs(tx - point.x) <= abs(ty - point.y) {
+                finalX = tx
+                finalY = point.y
+            } else {
+                finalX = point.x
+                finalY = ty
+            }
+        } else if txClears {
+            finalX = tx
+            finalY = point.y
+        } else if tyClears {
+            finalX = point.x
+            finalY = ty
+        } else {
+            finalX = tx
+            finalY = ty
+        }
+
+        return TargetPoint(x: clampUnit(finalX), y: clampUnit(finalY))
     }
 }

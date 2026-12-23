@@ -51,6 +51,9 @@ public struct PrompterAlignmentEngine: Sendable {
     public private(set) var telemetry: PrompterTelemetry
 
     private var recordedChapters: Set<String> = []
+    private var consumedTranscriptLength: Int = 0
+    private var lastCumulativeLength: Int = 0
+    private var bestCurrentSentenceScore: Double = 0
 
     public init(document: ScriptDocument, startTimeUs: Int64 = 0) {
         self.document = document
@@ -63,6 +66,13 @@ public struct PrompterAlignmentEngine: Sendable {
         }
     }
 
+    /// 重置实时语音流游标（语音识别会话自动续接重启或录制恢复时调用）。
+    public mutating func resetSpeechStream() {
+        consumedTranscriptLength = 0
+        lastCumulativeLength = 0
+        bestCurrentSentenceScore = 0
+    }
+
     /// 手动跳转到指定句子（全局快捷键或滚轮微调介入）。
     @discardableResult
     public mutating func jump(to index: Int, atUs timeUs: Int64) -> PrompterTrackerState {
@@ -70,6 +80,7 @@ public struct PrompterAlignmentEngine: Sendable {
         let clamped = max(0, min(document.sentences.count - 1, index))
         closeOffScriptIfNeeded(endUs: timeUs)
         lastMatchTimeUs = timeUs
+        bestCurrentSentenceScore = 0
         state = .tracking(sentenceIndex: clamped)
         recordChapterIfNew(for: clamped, atUs: timeUs)
         return state
@@ -79,6 +90,7 @@ public struct PrompterAlignmentEngine: Sendable {
     @discardableResult
     public mutating func setManualPaused(_ paused: Bool, atUs timeUs: Int64) -> PrompterTrackerState {
         let idx = state.currentSentenceIndex
+        bestCurrentSentenceScore = 0
         if paused {
             closeOffScriptIfNeeded(endUs: timeUs)
             state = .manualPaused(sentenceIndex: idx)
@@ -95,6 +107,61 @@ public struct PrompterAlignmentEngine: Sendable {
         return telemetry
     }
 
+    /// 处理 `SFSpeechAudioBufferRecognitionRequest` 产出的累计转写全文：
+    /// 只匹配尚未消费的新增文本滑窗，避免旧句锚点反复命中导致永远不进入「自由发挥悬停」。
+    public mutating func processCumulativeTranscript(_ fullText: String, atUs timeUs: Int64) -> PrompterAlignmentUpdate {
+        guard !document.sentences.isEmpty else {
+            return PrompterAlignmentUpdate(state: state)
+        }
+        if case .manualPaused = state {
+            return PrompterAlignmentUpdate(state: state)
+        }
+
+        if fullText.count < lastCumulativeLength {
+            consumedTranscriptLength = 0
+            bestCurrentSentenceScore = 0
+        }
+        if fullText.count == lastCumulativeLength {
+            return PrompterAlignmentUpdate(state: state)
+        }
+        lastCumulativeLength = fullText.count
+
+        let dropCount = min(consumedTranscriptLength, fullText.count)
+        let unconsumed = String(fullText.dropFirst(dropCount))
+        let window = String(unconsumed.suffix(48))
+        guard !window.isEmpty else {
+            return PrompterAlignmentUpdate(state: state)
+        }
+
+        let currentIdx = state.currentSentenceIndex
+        if let best = findBestMatch(in: window, from: currentIdx) {
+            let wasHolding = state.isHoldingOffScript
+            let shouldAdvanceCurrent = best.index == currentIdx && best.score >= 0.72 && currentIdx + 1 < document.sentences.count
+            if best.index > currentIdx || shouldAdvanceCurrent || wasHolding {
+                consumedTranscriptLength = fullText.count
+                bestCurrentSentenceScore = 0
+                return applyMatch(best, currentIdx: currentIdx, atUs: timeUs)
+            }
+
+            // 仍停留在当前句且未达到推进阈值：仅在匹配分明显提升时视为新锚点进展。
+            if best.score > bestCurrentSentenceScore + 0.02 {
+                bestCurrentSentenceScore = best.score
+                lastMatchTimeUs = timeUs
+                telemetry.anchorHits.append(
+                    PrompterAnchorHit(sentenceIndex: best.index, matchedAnchor: best.anchor, timeUs: timeUs)
+                )
+                return PrompterAlignmentUpdate(
+                    state: state,
+                    didAdvance: false,
+                    didReenterFromOffScript: false,
+                    matchedAnchor: best.anchor
+                )
+            }
+        }
+
+        return evaluateHoldTransition(currentIdx: currentIdx, atUs: timeUs)
+    }
+
     /// 处理一段最新识别到的语音文本（部分结果或最终结果）。
     public mutating func processSpokenSegment(_ spokenText: String, atUs timeUs: Int64) -> PrompterAlignmentUpdate {
         guard !document.sentences.isEmpty else {
@@ -105,6 +172,17 @@ public struct PrompterAlignmentEngine: Sendable {
         }
 
         let currentIdx = state.currentSentenceIndex
+        if let best = findBestMatch(in: spokenText, from: currentIdx) {
+            return applyMatch(best, currentIdx: currentIdx, atUs: timeUs)
+        }
+
+        return evaluateHoldTransition(currentIdx: currentIdx, atUs: timeUs)
+    }
+
+    private func findBestMatch(
+        in spokenText: String,
+        from currentIdx: Int
+    ) -> (index: Int, score: Double, anchor: String)? {
         let windowEnd = min(
             document.sentences.count - 1,
             currentIdx + AppConstants.prompterReentryWindowSentences
@@ -112,7 +190,6 @@ public struct PrompterAlignmentEngine: Sendable {
         let normalizedSpoken = spokenText.lowercased()
         let spokenTokens = Self.tokenize(spokenText)
 
-        // 优先在 [currentIdx ... windowEnd] 窗口内寻找最高得分的锚点命中。
         var bestMatch: (index: Int, score: Double, anchor: String)?
         for candidateIdx in currentIdx...windowEnd {
             let sentence = document.sentences[candidateIdx]
@@ -134,34 +211,45 @@ public struct PrompterAlignmentEngine: Sendable {
                 bestMatch = (candidateIdx, match.ratio, anchor)
             }
         }
+        return bestMatch
+    }
 
-        if let best = bestMatch {
-            let wasHolding = state.isHoldingOffScript
-            if wasHolding {
-                closeOffScriptIfNeeded(endUs: timeUs)
-            }
-            lastMatchTimeUs = timeUs
-            // 当前句高比例命中时，若尚未到末尾则平滑推进到下一句；若命中后续句则直接回接跳至该句。
-            let nextIdx: Int
-            if best.index == currentIdx && best.score >= 0.72 && currentIdx + 1 < document.sentences.count {
-                nextIdx = currentIdx + 1
-            } else {
-                nextIdx = best.index
-            }
-
-            state = .tracking(sentenceIndex: nextIdx)
-            telemetry.anchorHits.append(
-                PrompterAnchorHit(sentenceIndex: best.index, matchedAnchor: best.anchor, timeUs: timeUs)
-            )
-            recordChapterIfNew(for: nextIdx, atUs: timeUs)
-            return PrompterAlignmentUpdate(
-                state: state,
-                didAdvance: nextIdx != currentIdx,
-                didReenterFromOffScript: wasHolding,
-                matchedAnchor: best.anchor
-            )
+    private mutating func applyMatch(
+        _ best: (index: Int, score: Double, anchor: String),
+        currentIdx: Int,
+        atUs timeUs: Int64
+    ) -> PrompterAlignmentUpdate {
+        let wasHolding = state.isHoldingOffScript
+        if wasHolding {
+            closeOffScriptIfNeeded(endUs: timeUs)
+        }
+        lastMatchTimeUs = timeUs
+        // 当前句高比例命中时，若尚未到末尾则平滑推进到下一句；若命中后续句则直接回接跳至该句。
+        let nextIdx: Int
+        if best.index == currentIdx && best.score >= 0.72 && currentIdx + 1 < document.sentences.count {
+            nextIdx = currentIdx + 1
+            bestCurrentSentenceScore = 0
+        } else if best.index != currentIdx {
+            nextIdx = best.index
+            bestCurrentSentenceScore = 0
+        } else {
+            nextIdx = best.index
         }
 
+        state = .tracking(sentenceIndex: nextIdx)
+        telemetry.anchorHits.append(
+            PrompterAnchorHit(sentenceIndex: best.index, matchedAnchor: best.anchor, timeUs: timeUs)
+        )
+        recordChapterIfNew(for: nextIdx, atUs: timeUs)
+        return PrompterAlignmentUpdate(
+            state: state,
+            didAdvance: nextIdx != currentIdx,
+            didReenterFromOffScript: wasHolding,
+            matchedAnchor: best.anchor
+        )
+    }
+
+    private mutating func evaluateHoldTransition(currentIdx: Int, atUs timeUs: Int64) -> PrompterAlignmentUpdate {
         // 未命中任何窗口锚点：若持续超过阈值则进入「自由发挥悬停」状态，不盲目滚屏。
         if case .tracking(let idx) = state,
            timeUs - lastMatchTimeUs >= AppConstants.prompterHoldThresholdUs {

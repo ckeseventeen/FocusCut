@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
-# 本地编译打包 FocusCut.app、覆盖安装到 /Applications/FocusCut.app，并执行全量功能验证。
+# 本地编译打包 FocusCut.app、执行验证，再安全覆盖安装到 /Applications/FocusCut.app。
+# 支持可选参数：--skip-verify（跳过 verify.sh，仅用于快速本地调试）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+SKIP_VERIFY=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-verify) SKIP_VERIFY=1 ;;
+    *)
+      echo "未知参数：$arg（支持：--skip-verify）" >&2
+      exit 2
+      ;;
+  esac
+done
 
 # 自动检测完整版 Xcode（避免 xcode-select 指向 CommandLineTools 时 xcodebuild 报错）
 if [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
@@ -40,14 +52,20 @@ if [ ! -d "$APP_BUILT" ]; then
   exit 1
 fi
 
-echo "==> 3/4 覆盖安装到 /Applications/FocusCut.app"
+if [ "$SKIP_VERIFY" -eq 0 ]; then
+  echo "==> 3/4 运行全量功能验证 (scripts/verify.sh)"
+  bash scripts/verify.sh
+else
+  echo "==> 3/4 已跳过全量验证 (--skip-verify)"
+fi
+
+echo "==> 4/4 安全退出旧版并覆盖安装到 /Applications/FocusCut.app"
+osascript -e 'quit app "FocusCut"' >/dev/null 2>&1 || true
+sleep 1
 killall FocusCut 2>/dev/null || true
 rm -rf /Applications/FocusCut.app
 ditto "$APP_BUILT" /Applications/FocusCut.app
 echo "已覆盖安装：/Applications/FocusCut.app"
-
-echo "==> 4/4 运行全量功能验证 (scripts/verify.sh)"
-bash scripts/verify.sh
 
 echo "==> 启动 FocusCut.app"
 open /Applications/FocusCut.app

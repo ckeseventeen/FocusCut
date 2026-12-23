@@ -5,6 +5,9 @@ extension AppRuntimeBridge {
     // MARK: - 隐身提词器与脚本生命周期
 
     func bindTeleprompterCallbacks() {
+        teleprompterModel.currentRecordingTimeUsProvider = { [weak self] in
+            self?.recorderModel.recordedDurationUs ?? 0
+        }
         teleprompterModel.onHUDStateChanged = { [weak self] in
             self?.syncTeleprompterHUD()
         }
@@ -19,6 +22,11 @@ extension AppRuntimeBridge {
                 self?.teleprompterModel.isEnabled = false
             }
             teleprompterHUD.syncInteractionMode(isClickThrough: teleprompterModel.isClickThroughEnabled)
+            if recorderModel.phase == .recording,
+               !teleprompterModel.speechListeningActive,
+               teleprompterAutoScrollTask == nil {
+                startTeleprompterDriverForCurrentMode()
+            }
         } else {
             stopTeleprompterDrivers()
             teleprompterHUD.hide()
@@ -31,6 +39,23 @@ extension AppRuntimeBridge {
         syncTeleprompterHUD()
         stopTeleprompterDrivers()
         startTeleprompterDriverForCurrentMode()
+    }
+
+    func pauseTeleprompterForRecording() {
+        teleprompterAutoScrollTask?.cancel()
+        teleprompterAutoScrollTask = nil
+        livePrompterSpeech.pause()
+        teleprompterModel.setSpeechListeningActive(false)
+    }
+
+    func resumeTeleprompterForRecording() {
+        guard teleprompterModel.isEnabled else { return }
+        if teleprompterModel.mode == .autoScroll {
+            startAutoScrollTicker()
+        } else {
+            stopTeleprompterDrivers()
+            startTeleprompterDriverForCurrentMode()
+        }
     }
 
     func handleTeleprompterModeChangedDuringRecording() {
@@ -66,20 +91,53 @@ extension AppRuntimeBridge {
             return
         }
 
+        if LivePrompterSpeechEngine.isAuthorizationNotDetermined {
+            startAutoScrollTicker()
+            Task { @MainActor [weak self] in
+                let granted = await LivePrompterSpeechEngine.requestAuthorization()
+                guard let self,
+                      granted,
+                      self.recorderModel.phase == .recording,
+                      self.teleprompterModel.isEnabled,
+                      self.teleprompterModel.mode != .autoScroll else { return }
+                self.stopTeleprompterDrivers()
+                self.startTeleprompterDriverForCurrentMode()
+            }
+            return
+        }
+
         let language = UserDefaults.standard.string(forKey: AppConstants.transcriptionLanguageDefaultsKey) ?? "zh-CN"
         let started = livePrompterSpeech.start(
             languageCode: language,
-            contextualTerms: teleprompterModel.document.technicalVocabulary
-        ) { [weak self] partialText in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let nowUs = self.recorderModel.recordedDurationUs
-                self.teleprompterModel.handleSpokenTranscript(partialText, atUs: nowUs)
+            contextualTerms: teleprompterModel.document.technicalVocabulary,
+            onPartialTranscript: { [weak self] partialText in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let nowUs = self.recorderModel.recordedDurationUs
+                    self.teleprompterModel.handleCumulativeSpokenTranscript(partialText, atUs: nowUs)
+                }
+            },
+            onStreamReset: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.teleprompterModel.resetSpeechStream()
+                }
+            },
+            onListeningStateChanged: { [weak self] active in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.teleprompterModel.setSpeechListeningActive(active)
+                    if !active,
+                       self.recorderModel.phase == .recording,
+                       self.teleprompterModel.isEnabled,
+                       self.teleprompterModel.mode != .autoScroll {
+                        // 实时识别重试耗尽或不可用时平滑降级为匀速滚动，避免提词浮窗静默卡死。
+                        self.startAutoScrollTicker()
+                    }
+                }
             }
-        }
+        )
         teleprompterModel.setSpeechListeningActive(started)
         if !started {
-            // 无离线语音权限时自动平滑降级为匀速滚动，避免提词器静止不动。
             startAutoScrollTicker()
         }
     }

@@ -194,10 +194,18 @@ public struct ScriptDocument: Codable, Equatable, Sendable {
             guard token.count >= 2 else { return }
             let lower = token.lowercased()
             guard !stopWords.contains(lower), seen.insert(lower).inserted else { return }
-            let isTech = token.contains(".")
+            let hasLetter = token.contains(where: \.isLetter)
+            let hasDigit = token.contains(where: \.isNumber)
+            let upperCount = token.filter(\.isUppercase).count
+            let hasInternalUpper = token.dropFirst().contains(where: \.isUppercase)
+            let isTech = hasLetter && (
+                token.contains(".")
                 || token.contains("_")
-                || token.contains(where: \.isUppercase)
-                || token.contains(where: \.isNumber)
+                || token.contains("-")
+                || hasInternalUpper
+                || upperCount >= 2
+                || hasDigit
+            )
             anchors.append(ScriptAnchor(
                 text: token,
                 normalized: lower,

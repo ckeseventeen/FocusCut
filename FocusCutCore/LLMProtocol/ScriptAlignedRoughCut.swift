@@ -27,7 +27,7 @@ public enum ScriptAlignedRoughCut {
         if !vocab.isEmpty {
             for (index, word) in transcript.words.enumerated() {
                 let raw = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard raw.count >= 4 else { continue }
+                guard raw.count >= 2 else { continue }
                 let lower = raw.lowercased()
                 if let matchedTerm = bestTechnicalTermMatch(for: lower, in: vocab),
                    matchedTerm != raw {
@@ -41,7 +41,7 @@ public enum ScriptAlignedRoughCut {
         let words = transcript.words
         var i = 0
         while i < words.count {
-            if isProtectedOffScript(word: words[i], offScriptRanges: offScriptRanges) {
+            if normalizeWord(words[i].text).isEmpty || isProtectedOffScript(word: words[i], offScriptRanges: offScriptRanges) {
                 i += 1
                 continue
             }
@@ -98,6 +98,8 @@ public enum ScriptAlignedRoughCut {
             if normTerm == normalizedWord {
                 return term
             }
+            // 短词（< 6 字符）仅做大小写精确归一化，避免误改 list/last、test/text 等常用词。
+            guard normTerm.count >= 6 && normalizedWord.count >= 6 else { continue }
             let maxDist = normTerm.count >= 8 ? 2 : 1
             guard abs(normTerm.count - normalizedWord.count) <= maxDist else { continue }
             let dist = PrompterAlignmentEngine.levenshtein(normalizedWord, normTerm)

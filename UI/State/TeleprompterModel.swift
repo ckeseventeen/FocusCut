@@ -28,7 +28,7 @@ final class TeleprompterModel {
     var mode: PrompterMode = .script {
         didSet {
             guard mode != oldValue else { return }
-            rebuildDocument(preservingProgress: true)
+            document.mode = mode
             onHUDStateChanged?()
             onModeChanged?()
         }
@@ -50,6 +50,7 @@ final class TeleprompterModel {
 
     private var alignmentEngine: PrompterAlignmentEngine
 
+    var currentRecordingTimeUsProvider: (() -> Int64)?
     var onHUDStateChanged: (() -> Void)?
     var onModeChanged: (() -> Void)?
 
@@ -85,6 +86,10 @@ final class TeleprompterModel {
         return Double(currentSentenceIndex + 1) / Double(document.sentences.count)
     }
 
+    private func resolvedTimeUs(_ explicit: Int64?) -> Int64 {
+        explicit ?? currentRecordingTimeUsProvider?() ?? 0
+    }
+
     func rebuildDocument(preservingProgress: Bool = false) {
         let previousIndex = currentSentenceIndex
         document = ScriptDocument.parse(markdown: rawMarkdown, mode: mode)
@@ -104,6 +109,10 @@ final class TeleprompterModel {
         lastMatchedAnchor = nil
     }
 
+    func resetSpeechStream() {
+        alignmentEngine.resetSpeechStream()
+    }
+
     func handleSpokenTranscript(_ text: String, atUs timeUs: Int64) {
         guard mode != .autoScroll else { return }
         let update = alignmentEngine.processSpokenSegment(text, atUs: timeUs)
@@ -113,21 +122,31 @@ final class TeleprompterModel {
         }
     }
 
-    func advanceSentence(atUs timeUs: Int64 = 0) {
+    func handleCumulativeSpokenTranscript(_ fullText: String, atUs timeUs: Int64) {
+        guard mode != .autoScroll else { return }
+        let update = alignmentEngine.processCumulativeTranscript(fullText, atUs: timeUs)
+        trackerState = update.state
+        if let anchor = update.matchedAnchor {
+            lastMatchedAnchor = anchor
+        }
+    }
+
+    func advanceSentence(atUs timeUs: Int64? = nil) {
         let target = min(max(0, document.sentences.count - 1), currentSentenceIndex + 1)
-        trackerState = alignmentEngine.jump(to: target, atUs: timeUs)
+        trackerState = alignmentEngine.jump(to: target, atUs: resolvedTimeUs(timeUs))
     }
 
-    func previousSentence(atUs timeUs: Int64 = 0) {
+    func previousSentence(atUs timeUs: Int64? = nil) {
         let target = max(0, currentSentenceIndex - 1)
-        trackerState = alignmentEngine.jump(to: target, atUs: timeUs)
+        trackerState = alignmentEngine.jump(to: target, atUs: resolvedTimeUs(timeUs))
     }
 
-    func toggleManualPause(atUs timeUs: Int64 = 0) {
+    func toggleManualPause(atUs timeUs: Int64? = nil) {
+        let effectiveUs = resolvedTimeUs(timeUs)
         if case .manualPaused = trackerState {
-            trackerState = alignmentEngine.setManualPaused(false, atUs: timeUs)
+            trackerState = alignmentEngine.setManualPaused(false, atUs: effectiveUs)
         } else {
-            trackerState = alignmentEngine.setManualPaused(true, atUs: timeUs)
+            trackerState = alignmentEngine.setManualPaused(true, atUs: effectiveUs)
         }
     }
 

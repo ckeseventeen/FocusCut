@@ -96,10 +96,13 @@ struct ScriptAlignedAndOptimizationTests {
         #expect(suggestion.actions.contains(.cutWordRange(startIndex: 0, endIndex: 2, reason: "脚本对齐：NG 重录前奏")))
     }
 
-    @Test("Smart Framing：缩放目标落入右下角人像画中画区域时自动推离遮挡区")
+    @Test("Smart Framing：缩放目标落入右下角人像画中画区域时反解锚点把渲染位置推离遮挡区")
     func smartFramingAvoidsPortraitCorner() {
+        let clickX = 0.80
+        let clickY = 0.80
+        let scale = AppConstants.zoomDefaultScale
         let events = [
-            MouseEvent(tUs: 2_000_000, type: .leftDown, x: 0.88, y: 0.85)
+            MouseEvent(tUs: 2_000_000, type: .leftDown, x: clickX, y: clickY)
         ]
         let avoidance = ZoomClusterer.PortraitAvoidance(
             corner: "bottom_right",
@@ -110,13 +113,53 @@ struct ScriptAlignedAndOptimizationTests {
             from: events,
             sourceDurationUs: 6_000_000,
             keepRanges: [TimeRange(startUs: 0, endUs: 6_000_000)],
+            scale: scale,
             portraitAvoidance: avoidance
         )
         #expect(zooms.count == 1)
-        // 原始点击在 (0.88, 0.85)，避让后应向左上移出右下人像遮挡区且保持在合法坐标范围 [0, 1]。
         let pt = zooms[0].targetPoint
-        #expect(pt.x < 0.88 || pt.y < 0.85)
         #expect(pt.x >= 0.0 && pt.x <= 1.0 && pt.y >= 0.0 && pt.y <= 1.0)
+
+        // FrameCanvasRenderer.applyZoom 的实际渲染映射：p' = s * p - (s - 1) * T
+        let renderedX = scale * clickX - (scale - 1.0) * pt.x
+        let renderedY = scale * clickY - (scale - 1.0) * pt.y
+        let marginY = 0.055
+        let marginX = 0.055 * (9.0 / 16.0)
+        let boxMinX = max(0.0, 1.0 - marginX - avoidance.normalizedWidth)
+        let boxMinY = max(0.0, 1.0 - marginY - avoidance.normalizedHeight)
+        #expect(renderedX < clickX || renderedY < clickY)
+        #expect(renderedX <= boxMinX || renderedY <= boxMinY)
+    }
+
+    @Test("术语纠错安全：不误改纯数字、首字母大写普通词与短词，正确归一化 MP4 与长术语")
+    func technicalTermClassificationAndShortWordSafety() {
+        let script = ScriptDocument.parse(markdown: """
+        # 测试
+        Today in 2026 we test list and export MP4 with ScreenCaptureKit.
+        """)
+        let vocab = script.technicalVocabulary
+        #expect(vocab.contains("ScreenCaptureKit"))
+        #expect(vocab.contains("MP4"))
+        #expect(!vocab.contains("2026"))
+        #expect(!vocab.contains("Today"))
+        #expect(!vocab.contains("This"))
+
+        let words: [Word] = [
+            Word(text: "2025", startUs: 100_000, endUs: 300_000, confidence: 0.99),
+            Word(text: "last", startUs: 350_000, endUs: 550_000, confidence: 0.99),
+            Word(text: "mp4", startUs: 600_000, endUs: 850_000, confidence: 0.95),
+            Word(text: "ScreenCaptureHit", startUs: 900_000, endUs: 1_500_000, confidence: 0.85)
+        ]
+        let transcript = Transcript(language: "en", model: "test", words: words, silences: [])
+        let suggestion = ScriptAlignedRoughCut.analyze(transcript: transcript, script: script)
+        let replaceActions = suggestion.actions.filter {
+            if case .replaceText = $0 { return true }
+            return false
+        }
+        #expect(!replaceActions.contains(.replaceText(wordIndex: 0, corrected: "2026")))
+        #expect(!replaceActions.contains(.replaceText(wordIndex: 1, corrected: "list")))
+        #expect(replaceActions.contains(.replaceText(wordIndex: 2, corrected: "MP4")))
+        #expect(replaceActions.contains(.replaceText(wordIndex: 3, corrected: "ScreenCaptureKit")))
     }
 
     @Test("AudioLoudnessNormalizer：将偏小音量提升至接近 -14 LUFS 且峰值不超过 -1 dBFS")

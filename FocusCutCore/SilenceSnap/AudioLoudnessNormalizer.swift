@@ -88,13 +88,35 @@ public enum AudioLoudnessNormalizer {
 
         var output = [Int32](repeating: 0, count: wave.samples.count)
         var peakNorm = 0.0
+        let windowFrames = max(1, wave.sampleRate / 10)
+        let channels = max(1, wave.channels)
+        let windowSampleCount = windowFrames * channels
+        var windowSumSq = 0.0
+        var windowCount = 0
+        var outEnergySum = 0.0
+        var outActiveWindows = 0
 
         for i in wave.samples.indices {
             let normalized = (Double(wave.samples[i]) / fullScale) * linearGain
             let limited = softLimit(normalized, ceiling: peakCeiling)
             peakNorm = max(peakNorm, abs(limited))
             let quantized = (limited * fullScale).rounded()
-            output[i] = Int32(max(Double(minSampleInt), min(Double(maxSampleInt), quantized)))
+            let clampedInt = Int32(max(Double(minSampleInt), min(Double(maxSampleInt), quantized)))
+            output[i] = clampedInt
+
+            let outNorm = Double(clampedInt) / fullScale
+            windowSumSq += outNorm * outNorm
+            windowCount += 1
+            if windowCount == windowSampleCount || i == wave.samples.count - 1 {
+                let meanSq = windowSumSq / Double(max(1, windowCount))
+                let db = meanSq > 1e-12 ? (10.0 * log10(meanSq)) : -120.0
+                if db > -70.0 {
+                    outEnergySum += meanSq
+                    outActiveWindows += 1
+                }
+                windowSumSq = 0.0
+                windowCount = 0
+            }
         }
 
         let normalizedWave = PCMWaveFile(
@@ -103,7 +125,13 @@ public enum AudioLoudnessNormalizer {
             bitsPerSample: wave.bitsPerSample,
             samples: output
         )
-        let outLufs = estimateIntegratedLufs(of: normalizedWave)
+        let outLufs: Double
+        if outActiveWindows > 0 {
+            let avgEnergy = outEnergySum / Double(outActiveWindows)
+            outLufs = avgEnergy > 1e-12 ? (10.0 * log10(avgEnergy) - 0.691) : -120.0
+        } else {
+            outLufs = -120.0
+        }
         let outPeakDb = peakNorm > 1e-6 ? (20.0 * log10(peakNorm)) : -120.0
         let report = NormalizationReport(
             inputIntegratedLufs: inputLufs,
