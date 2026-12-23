@@ -27,8 +27,10 @@ final class TeleprompterModel {
 
     var mode: PrompterMode = .script {
         didSet {
-            rebuildDocument()
+            guard mode != oldValue else { return }
+            rebuildDocument(preservingProgress: true)
             onHUDStateChanged?()
+            onModeChanged?()
         }
     }
 
@@ -49,6 +51,7 @@ final class TeleprompterModel {
     private var alignmentEngine: PrompterAlignmentEngine
 
     var onHUDStateChanged: (() -> Void)?
+    var onModeChanged: (() -> Void)?
 
     init() {
         let initialDoc = ScriptDocument.parse(markdown: """
@@ -82,10 +85,16 @@ final class TeleprompterModel {
         return Double(currentSentenceIndex + 1) / Double(document.sentences.count)
     }
 
-    func rebuildDocument() {
+    func rebuildDocument(preservingProgress: Bool = false) {
+        let previousIndex = currentSentenceIndex
         document = ScriptDocument.parse(markdown: rawMarkdown, mode: mode)
         alignmentEngine = PrompterAlignmentEngine(document: document, startTimeUs: 0)
-        trackerState = alignmentEngine.state
+        if preservingProgress, !document.sentences.isEmpty {
+            let clamped = min(max(0, previousIndex), document.sentences.count - 1)
+            trackerState = alignmentEngine.jump(to: clamped, atUs: 0)
+        } else {
+            trackerState = alignmentEngine.state
+        }
         lastMatchedAnchor = nil
     }
 

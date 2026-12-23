@@ -61,6 +61,7 @@ final class ExportModel {
         }
     }
     var destinationURL: URL?
+    var normalizeLoudness: Bool = true
     private(set) var phase: Phase = .idle
     private(set) var outputFileURL: URL?
 
@@ -72,6 +73,10 @@ final class ExportModel {
     init(timelineDurationUs: Int64, destinationURL: URL? = nil) {
         self.timelineDurationUs = timelineDurationUs
         self.destinationURL = destinationURL
+    }
+
+    var supportsAudioLoudness: Bool {
+        spec == .hd1080 || spec == .uhd4k60
     }
 
     var estimatedBytes: Int64 {

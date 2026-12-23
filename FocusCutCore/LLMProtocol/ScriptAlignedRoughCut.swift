@@ -115,22 +115,37 @@ public enum ScriptAlignedRoughCut {
         return offScriptRanges.contains { $0.contains(midUs) }
     }
 
-    /// 在 `start` 往后最多 14 个词内查找相同 2 词开头（且重录间隔 ≤ 8 秒），若命中则返回前奏废片的结束下标。
+    /// 在 `start` 往后最多 14 个词内通过「字符滑动窗口」查找重复开头（支持中英文不同切词粒度，重录间隔 ≤ 8 秒），
+    /// 若命中且未触及自由发挥保护区间，则返回前奏废片的结束下标。
     private static func detectFalseStartEnd(
         startingAt start: Int,
         words: [Word],
         offScriptRanges: [TimeRange]
     ) -> Int? {
-        guard start + 3 < words.count else { return nil }
-        let w0 = normalizeWord(words[start].text)
-        let w1 = normalizeWord(words[start + 1].text)
-        guard !w0.isEmpty, !w1.isEmpty else { return nil }
+        guard start + 1 < words.count else { return nil }
+        guard let (prefix, prefixLastWord) = buildPrefixWindow(from: start, in: words, minChars: 4, maxWords: 3) else {
+            return nil
+        }
 
-        let searchLimit = min(words.count - 2, start + 14)
-        for nextStart in (start + 2)...searchLimit {
+        let firstCandidate = prefixLastWord + 1
+        let searchLimit = min(words.count - 1, start + 14)
+        guard firstCandidate <= searchLimit else { return nil }
+
+        for nextStart in firstCandidate...searchLimit {
             guard words[nextStart].startUs - words[start].startUs <= 8_000_000 else { break }
-            if normalizeWord(words[nextStart].text) == w0
-                && normalizeWord(words[nextStart + 1].text) == w1 {
+            guard let (candidateRaw, _) = buildPrefixWindow(
+                from: nextStart,
+                in: words,
+                minChars: prefix.count,
+                maxWords: 4
+            ) else {
+                continue
+            }
+            let candidatePrefix = String(candidateRaw.prefix(prefix.count))
+            let maxDistance = prefix.count >= 6 ? 1 : 0
+            let isMatch = candidatePrefix == prefix
+                || (maxDistance > 0 && PrompterAlignmentEngine.levenshtein(prefix, candidatePrefix) <= maxDistance)
+            if isMatch {
                 let candidateEnd = nextStart - 1
                 let touchesOffScript = (start...candidateEnd).contains {
                     isProtectedOffScript(word: words[$0], offScriptRanges: offScriptRanges)
@@ -138,6 +153,27 @@ public enum ScriptAlignedRoughCut {
                 if !touchesOffScript {
                     return candidateEnd
                 }
+            }
+        }
+        return nil
+    }
+
+    private static func buildPrefixWindow(
+        from start: Int,
+        in words: [Word],
+        minChars: Int,
+        maxWords: Int
+    ) -> (text: String, lastWordIndex: Int)? {
+        var buffer = ""
+        var lastIdx = start
+        let upper = min(words.count - 1, start + maxWords - 1)
+        for idx in start...upper {
+            let token = normalizeWord(words[idx].text)
+            if token.isEmpty { continue }
+            buffer += token
+            lastIdx = idx
+            if buffer.count >= minChars {
+                return (buffer, lastIdx)
             }
         }
         return nil

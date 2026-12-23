@@ -6,6 +6,7 @@ struct TeleprompterControlCard: View {
     @Environment(\.designTokens) private var tokens
     let model: TeleprompterModel
     var isRecordingActive: Bool = false
+    @State private var isScriptSheetPresented = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -56,6 +57,9 @@ struct TeleprompterControlCard: View {
                 }
             }
         }
+        .sheet(isPresented: $isScriptSheetPresented) {
+            TeleprompterScriptEditorSheet(model: model)
+        }
     }
 
     private var modePickerRow: some View {
@@ -105,11 +109,17 @@ struct TeleprompterControlCard: View {
     private var scriptEditorSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("录制脚本（支持 Markdown # 章节）")
+                Text("录制脚本（Markdown）")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 Spacer()
                 HStack(spacing: 6) {
+                    Button("放大编辑", systemImage: "arrow.up.left.and.arrow.down.right") {
+                        isScriptSheetPresented = true
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+
                     Button { model.previousSentence() } label: {
                         Image(systemName: "chevron.up")
                     }
@@ -130,7 +140,7 @@ struct TeleprompterControlCard: View {
                 .font(.system(size: 12, design: .monospaced))
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .frame(minHeight: 112, maxHeight: 168)
+                .frame(height: 84)
                 .background(tokens.palette.controlBackground, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
@@ -203,5 +213,51 @@ struct TeleprompterCompactToggleRow: View {
                 }
             }
         }
+    }
+}
+
+/// 大尺寸弹窗 Markdown 脚本编辑器，避免长脚本在右侧检查器内局促难编辑。
+private struct TeleprompterScriptEditorSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.designTokens) private var tokens
+    let model: TeleprompterModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("编辑录制脚本", systemImage: "doc.text")
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                Text("\(model.document.sentences.count) 句 · \(model.document.technicalVocabulary.count) 术语")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            Text("支持使用 # 标记章节，系统会自动拆分句子并提取技术术语用于离线语音纠错。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            TextEditor(text: Bindable(model).rawMarkdown)
+                .font(.system(size: 13, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(tokens.palette.controlBackground, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(tokens.palette.border, lineWidth: 0.75)
+                )
+
+            HStack {
+                Spacer()
+                Button("完成") {
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 560, idealWidth: 620, minHeight: 420, idealHeight: 480)
     }
 }

@@ -60,6 +60,7 @@ public enum ExportService {
         package: ProjectPackage,
         preset: ExportFormatPreset,
         outputURL: URL? = nil,
+        normalizeLoudness: Bool = true,
         onProgress: (@Sendable (Int64, Int64, Int64) -> Void)? = nil
     ) async throws -> ExportReport {
         let project = try package.loadProject()
@@ -90,6 +91,7 @@ public enum ExportService {
                 events: events,
                 config: .hd1080p60,
                 outputURL: destination,
+                normalizeLoudness: normalizeLoudness,
                 onProgress: onProgress
             )
         case .mp4_4k60:
@@ -100,6 +102,7 @@ public enum ExportService {
                 events: events,
                 config: .uhd4k60,
                 outputURL: destination,
+                normalizeLoudness: normalizeLoudness,
                 onProgress: onProgress
             )
         case .gif:

@@ -8,6 +8,9 @@ extension AppRuntimeBridge {
         teleprompterModel.onHUDStateChanged = { [weak self] in
             self?.syncTeleprompterHUD()
         }
+        teleprompterModel.onModeChanged = { [weak self] in
+            self?.handleTeleprompterModeChangedDuringRecording()
+        }
     }
 
     func syncTeleprompterHUD() {
@@ -17,6 +20,7 @@ extension AppRuntimeBridge {
             }
             teleprompterHUD.syncInteractionMode(isClickThrough: teleprompterModel.isClickThroughEnabled)
         } else {
+            stopTeleprompterDrivers()
             teleprompterHUD.hide()
         }
     }
@@ -25,7 +29,38 @@ extension AppRuntimeBridge {
         guard teleprompterModel.isEnabled else { return }
         teleprompterModel.startSession(atUs: 0)
         syncTeleprompterHUD()
+        stopTeleprompterDrivers()
+        startTeleprompterDriverForCurrentMode()
+    }
 
+    func handleTeleprompterModeChangedDuringRecording() {
+        guard recorderModel.phase == .recording, teleprompterModel.isEnabled else { return }
+        stopTeleprompterDrivers()
+        startTeleprompterDriverForCurrentMode()
+    }
+
+    func stopAndPersistTeleprompter(into package: ProjectPackage?, endUs: Int64) {
+        stopTeleprompterDrivers()
+
+        guard teleprompterModel.isEnabled else { return }
+        let (script, telemetry) = teleprompterModel.finishSession(atUs: endUs)
+        guard let package else { return }
+        do {
+            try package.saveScript(script)
+            try package.savePrompterTelemetry(telemetry)
+        } catch {
+            recorderModel.failWithMessage("提词脚本或遥测保存失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func stopTeleprompterDrivers() {
+        teleprompterAutoScrollTask?.cancel()
+        teleprompterAutoScrollTask = nil
+        livePrompterSpeech.stop()
+        teleprompterModel.setSpeechListeningActive(false)
+    }
+
+    private func startTeleprompterDriverForCurrentMode() {
         if teleprompterModel.mode == .autoScroll {
             startAutoScrollTicker()
             return
@@ -46,22 +81,6 @@ extension AppRuntimeBridge {
         if !started {
             // 无离线语音权限时自动平滑降级为匀速滚动，避免提词器静止不动。
             startAutoScrollTicker()
-        }
-    }
-
-    func stopAndPersistTeleprompter(into package: ProjectPackage?, endUs: Int64) {
-        teleprompterAutoScrollTask?.cancel()
-        teleprompterAutoScrollTask = nil
-        livePrompterSpeech.stop()
-
-        guard teleprompterModel.isEnabled else { return }
-        let (script, telemetry) = teleprompterModel.finishSession(atUs: endUs)
-        guard let package else { return }
-        do {
-            try package.saveScript(script)
-            try package.savePrompterTelemetry(telemetry)
-        } catch {
-            recorderModel.failWithMessage("提词脚本或遥测保存失败：\(error.localizedDescription)")
         }
     }
 

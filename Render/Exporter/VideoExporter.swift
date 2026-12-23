@@ -71,6 +71,7 @@ public enum VideoExporter {
         events: [MouseEvent],
         config: VideoExportConfig,
         outputURL: URL,
+        normalizeLoudness: Bool = true,
         onProgress: (@Sendable (Int64, Int64, Int64) -> Void)? = nil
     ) async throws -> Int {
         let keepSegments = timeline.segments.filter { $0.status == .keep && $0.range.isOrdered }
@@ -122,7 +123,12 @@ public enum VideoExporter {
             ]
         )
 
-        let processedWave = try await prepareProcessedAudio(package: package, project: project, timeline: timeline)
+        let processedWave = try await prepareProcessedAudio(
+            package: package,
+            project: project,
+            timeline: timeline,
+            normalizeLoudness: normalizeLoudness
+        )
         let audioPump: AudioFeedPump?
         if let processedWave, processedWave.frameCount > 0 {
             let bitrate = processedWave.channels >= 2 ? 128_000 : 96_000
@@ -296,7 +302,8 @@ public enum VideoExporter {
     private static func prepareProcessedAudio(
         package: ProjectPackage,
         project: Project,
-        timeline: Timeline
+        timeline: Timeline,
+        normalizeLoudness: Bool
     ) async throws -> PCMWaveFile? {
         var sources: [AudioCrossfadeRenderer.Source] = []
         let micGain = project.style.micMuted ? 0.0 : max(0.0, project.style.micVolume)
@@ -341,7 +348,7 @@ public enum VideoExporter {
 
         guard !sources.isEmpty else { return nil }
         let rendered = AudioCrossfadeRenderer.render(timeline: timeline, sources: sources)
-        return AudioLoudnessNormalizer.normalize(rendered).wave
+        return normalizeLoudness ? AudioLoudnessNormalizer.normalize(rendered).wave : rendered
     }
 
     private static func makeVideoCursor(

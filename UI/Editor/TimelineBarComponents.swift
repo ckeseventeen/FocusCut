@@ -163,6 +163,7 @@ struct TimelineZoomBlock: View {
         let warn = tokens.palette.warning
         let showHandles = width >= 44
         let showIcon = width >= 52
+        let showLabel = width >= 28
         let edgeHitWidth: CGFloat = width >= 56 ? 8 : 5
 
         return ZStack {
@@ -177,10 +178,12 @@ struct TimelineZoomBlock: View {
                     Image(systemName: "plus.magnifyingglass")
                         .font(.system(size: 9, weight: .bold))
                 }
-                Text(String(format: "%.1f×", zoom.scale))
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .fixedSize()
+                if showLabel {
+                    Text(String(format: "%.1f×", zoom.scale))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
                 Spacer(minLength: 0)
                 if showHandles {
                     Capsule()
@@ -189,7 +192,7 @@ struct TimelineZoomBlock: View {
                 }
             }
             .foregroundStyle(tokens.palette.textPrimary)
-            .padding(.horizontal, showHandles ? 5 : 4)
+            .padding(.horizontal, showHandles ? 5 : (showLabel ? 4 : 1))
             .frame(width: width, height: height)
             .background(
                 LinearGradient(
@@ -235,6 +238,7 @@ struct TimelineZoomBlock: View {
             }
             .frame(width: width, height: height)
         }
+        .help(String(format: "缩放 %.1f×", zoom.scale))
     }
 }
 

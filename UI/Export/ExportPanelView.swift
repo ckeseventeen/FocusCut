@@ -50,6 +50,14 @@ struct ExportPanelView: View {
 
                     LabeledContent("预计文件大小", value: Timecode.bytes(model.estimatedBytes))
 
+                    if model.supportsAudioLoudness {
+                        Toggle("人声响度标准化 (-14 LUFS)", isOn: Bindable(model).normalizeLoudness)
+                            .disabled(model.isRunning)
+                        Text("自动拉齐人声音量并限制真峰值至 -1 dBFS，避免成品忽大忽小")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
                     LabeledContent("保存位置") {
                         HStack(spacing: 6) {
                             Text(model.destinationDisplayPath)
@@ -238,6 +246,9 @@ struct ExportPanelView: View {
             Section("导出完成") {
                 Label("成片已生成", systemImage: "checkmark.circle")
                     .foregroundStyle(.green)
+                if model.supportsAudioLoudness && model.normalizeLoudness {
+                    LabeledContent("音频处理", value: "已标准化至 -14 LUFS")
+                }
             }
         }
     }

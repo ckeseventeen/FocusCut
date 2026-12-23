@@ -281,6 +281,7 @@ extension AppRuntimeBridge {
         case .fcpxml: .fcpxml
         }
         let targetURL = exportModel.destinationURL ?? defaultExportURL(for: pkg, spec: spec)
+        let normalizeLoudness = exportModel.normalizeLoudness
 
         exportTask = Task { [weak self] in
             guard let self else { return }
@@ -291,7 +292,8 @@ extension AppRuntimeBridge {
                 let report = try await ExportService.export(
                     package: pkg,
                     preset: preset,
-                    outputURL: targetURL
+                    outputURL: targetURL,
+                    normalizeLoudness: normalizeLoudness
                 ) { [weak self] doneUs, _, remainingUs in
                     Task { @MainActor [weak self] in
                         guard let self, self.exportGeneration == generation else { return }

@@ -70,6 +70,32 @@ struct ScriptAlignedAndOptimizationTests {
         #expect(EDLValidator.validate(timeline: applied.timeline, sourceDurationUs: 8_000_000).isValid)
     }
 
+    @Test("中文滑窗 NG 检测：切词边界不同且无空格时仍可准确识别重录前奏")
+    func chineseSlidingWindowRetakeDetection() throws {
+        let script = ScriptDocument.parse(markdown: """
+        # 开场
+        今天我们演示录屏自动缩放效果。
+        """)
+        // 第一遍说卡壳了，且 ASR 切词为「今天」「我们演」「示」；第二遍完整重说时切词为「今天我们」「演示」「录屏」「自动缩放」「效果」
+        let words: [Word] = [
+            Word(text: "今天", startUs: 100_000, endUs: 320_000, confidence: 0.94),
+            Word(text: "我们演", startUs: 330_000, endUs: 600_000, confidence: 0.90),
+            Word(text: "呃", startUs: 650_000, endUs: 820_000, confidence: 0.78),
+            Word(text: "今天我们", startUs: 1_200_000, endUs: 1_650_000, confidence: 0.98),
+            Word(text: "演示", startUs: 1_660_000, endUs: 1_950_000, confidence: 0.98),
+            Word(text: "录屏", startUs: 1_960_000, endUs: 2_300_000, confidence: 0.98),
+            Word(text: "自动缩放", startUs: 2_310_000, endUs: 2_900_000, confidence: 0.98),
+            Word(text: "效果", startUs: 2_910_000, endUs: 3_250_000, confidence: 0.98)
+        ]
+        let transcript = Transcript(language: "zh", model: "test", words: words, silences: [])
+        let suggestion = ScriptAlignedRoughCut.analyze(
+            transcript: transcript,
+            script: script,
+            telemetry: nil
+        )
+        #expect(suggestion.actions.contains(.cutWordRange(startIndex: 0, endIndex: 2, reason: "脚本对齐：NG 重录前奏")))
+    }
+
     @Test("Smart Framing：缩放目标落入右下角人像画中画区域时自动推离遮挡区")
     func smartFramingAvoidsPortraitCorner() {
         let events = [
