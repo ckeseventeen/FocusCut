@@ -6,16 +6,22 @@ struct MenuBarRecorderView: View {
     @Environment(\.designTokens) private var tokens
     @Environment(\.isOffscreenShot) private var isOffscreenShot
     let model: RecorderModel
+    var teleprompterModel: TeleprompterModel? = nil
     var isStandaloneWindow: Bool = false
 
-    init(model: RecorderModel, isStandaloneWindow: Bool = false) {
+    init(
+        model: RecorderModel,
+        teleprompterModel: TeleprompterModel? = nil,
+        isStandaloneWindow: Bool = false
+    ) {
         self.model = model
+        self.teleprompterModel = teleprompterModel
         self.isStandaloneWindow = isStandaloneWindow
     }
 
     var body: some View {
         if isStandaloneWindow && !isOffscreenShot {
-            RecorderConsoleView(model: model)
+            RecorderConsoleView(model: model, teleprompterModel: teleprompterModel)
         } else {
             compactPanel
         }
@@ -211,6 +217,11 @@ struct MenuBarRecorderView: View {
                 Toggle("录制结束后自动离线语音转写", isOn: Bindable(model).autoTranscribeAfterRecording)
                     .font(.callout)
                     .toggleStyle(.checkbox)
+
+                if let teleprompterModel {
+                    Divider()
+                    TeleprompterCompactToggleRow(model: teleprompterModel)
+                }
 
                 Divider()
 

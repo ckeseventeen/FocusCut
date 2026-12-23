@@ -113,6 +113,14 @@ struct TranscriptPane: View {
             Spacer(minLength: 0)
 
             if model.loadState == .ready {
+                if !isOffscreenShot {
+                    Button("脚本粗剪", systemImage: "doc.text.magnifyingglass") {
+                        model.requestScriptRoughCut()
+                    }
+                    .buttonStyle(.bordered)
+                    .help("对照提词器脚本自动删去 NG 重录、修正术语并保护自由发挥区间")
+                }
+
                 Button("去静音", systemImage: "waveform.slash") {
                     model.requestOfflineSilenceCut()
                 }

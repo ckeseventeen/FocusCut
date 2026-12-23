@@ -5,6 +5,7 @@ struct RecorderConsoleView: View {
 
     @Environment(\.designTokens) private var tokens
     let model: RecorderModel
+    var teleprompterModel: TeleprompterModel? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -117,11 +118,17 @@ struct RecorderConsoleView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if model.phase.isActiveSession {
                         RecordingIndicatorView(model: model, showsLivePreview: false)
+                        if let teleprompterModel {
+                            TeleprompterControlCard(model: teleprompterModel, isRecordingActive: true)
+                        }
                         Card(padding: 12) {
                             RecorderFloatingHUDControl(model: model, usesSwitchStyle: true)
                         }
                     } else {
                         sourcesSection
+                        if let teleprompterModel {
+                            TeleprompterControlCard(model: teleprompterModel, isRecordingActive: false)
+                        }
                         projectAndQualitySection
                         recordingOptionsSection
                     }

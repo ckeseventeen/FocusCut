@@ -18,6 +18,9 @@ extension AppRuntimeBridge {
         editorModel.onRequestOfflineSilenceCut = { [weak self] in
             self?.runOfflineSilenceCut()
         }
+        editorModel.onRequestScriptRoughCut = { [weak self] in
+            self?.runScriptAlignedRoughCut()
+        }
         editorModel.onRequestLLMRoughCut = { [weak self] in
             self?.runLLMRoughCut()
         }
@@ -202,6 +205,24 @@ extension AppRuntimeBridge {
             }
         } else {
             editorModel.applyOfflineSilenceCutInMemory()
+        }
+    }
+
+    private func runScriptAlignedRoughCut() {
+        guard let pkg = editingPackage else {
+            editorModel.reportPipelineError("当前为演示夹具，请先打开或录制带脚本的真实工程")
+            return
+        }
+        do {
+            let report = try RoughCutService.runScriptAlignedRoughCut(package: pkg)
+            let decoded = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
+            let transcript = try pkg.loadTranscript()
+            editorModel.replaceTranscript(transcript)
+            editorModel.replaceTimelineFromDisk(decoded)
+            schedulePreviewRender()
+            editorModel.reportPipelineError(report.summary)
+        } catch {
+            editorModel.reportPipelineError(error.localizedDescription)
         }
     }
 

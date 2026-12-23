@@ -340,7 +340,8 @@ public enum VideoExporter {
         }
 
         guard !sources.isEmpty else { return nil }
-        return AudioCrossfadeRenderer.render(timeline: timeline, sources: sources)
+        let rendered = AudioCrossfadeRenderer.render(timeline: timeline, sources: sources)
+        return AudioLoudnessNormalizer.normalize(rendered).wave
     }
 
     private static func makeVideoCursor(

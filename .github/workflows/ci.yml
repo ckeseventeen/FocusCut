@@ -1,0 +1,39 @@
+name: FocusCut macOS CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build SwiftPM packages and CLI
+        run: swift build
+
+      - name: Run FocusCutCore unit tests
+        run: swift test --filter FocusCutCoreTests
+
+      - name: Generate Xcode project and build macOS App (unsigned CI check)
+        run: |
+          xcodegen generate --quiet
+          xcodebuild build \
+            -scheme FocusCut \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="-"
+
+      - name: Static code hygiene checks
+        run: |
+          ! grep -rEn '^[[:space:]]*import[[:space:]]+(AVFoundation|ScreenCaptureKit|CoreMediaIO|Vision|AVFAudio|VideoToolbox)\b' UI
+          ! grep -rEn '@unchecked Sendable|nonisolated\(unsafe\)|@preconcurrency' --include='*.swift' .
+          LONG_FILES=$(find . -name '*.swift' -not -path './.build/*' -not -path './.git/*' -print0 | xargs -0 wc -l | awk '$2 != "total" && $1 > 400 {print $1, $2}')
+          test -z "$LONG_FILES"

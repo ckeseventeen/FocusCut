@@ -65,6 +65,12 @@ extension AppRuntimeBridge {
         if let hudID = floatingPreviewHUD.windowID {
             excluded.append(hudID)
         }
+        if teleprompterModel.isEnabled {
+            syncTeleprompterHUD()
+            if let prompterID = teleprompterHUD.windowID {
+                excluded.append(prompterID)
+            }
+        }
 
         let config = CaptureConfiguration(
             scope: scope,
@@ -125,6 +131,7 @@ extension AppRuntimeBridge {
                 self.recordingPackage = pkg
                 self.recorderModel.confirmRecordingStarted()
                 self.syncFloatingPreviewHUD(forceShowForRecording: true)
+                self.startTeleprompterForRecording()
                 self.startDurationTicker()
                 return pkg
             } catch {
@@ -149,6 +156,8 @@ extension AppRuntimeBridge {
             self.startRecordingTask = nil
             do {
                 let finishedProject = try await self.recordingSession.stop()
+                let endUs = finishedProject.sourceDurationUs
+                self.stopAndPersistTeleprompter(into: targetRoot.map(ProjectPackage.init(root:)), endUs: endUs)
                 self.recordingPackage = nil
                 self.recorderModel.finishFinalizing()
                 self.recorderModel.projectNameDraft = ""

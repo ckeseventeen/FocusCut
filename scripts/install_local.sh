@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# 本地编译打包 FocusCut.app、覆盖安装到 /Applications/FocusCut.app，并执行全量功能验证。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# 自动检测完整版 Xcode（避免 xcode-select 指向 CommandLineTools 时 xcodebuild 报错）
+if [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+  export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+fi
+
+if ! xcodebuild -version >/dev/null 2>&1; then
+  echo "错误：未检测到完整版 Xcode（当前 xcode-select 指向 $(xcode-select -p 2>/dev/null || echo 未知)）。" >&2
+  echo "请先安装 Xcode，或执行：sudo xcode-select -s /Applications/Xcode.app/Contents/Developer" >&2
+  exit 1
+fi
+
+echo "==> 1/4 生成 Xcode 工程"
+xcodegen generate --quiet
+
+SIGN_ARGS=()
+if ! security find-identity -v -p codesigning 2>/dev/null | grep -q "FocusCut Local"; then
+  echo "提示：钥匙串中未找到 'FocusCut Local' 证书，临时改用本地 ad-hoc 签名 (-)"
+  SIGN_ARGS=(CODE_SIGN_IDENTITY="-")
+fi
+
+BUILD_DIR="$(mktemp -d)"
+trap 'rm -rf "$BUILD_DIR"' EXIT
+
+echo "==> 2/4 编译 Release 版 FocusCut.app"
+xcodebuild build \
+  -scheme FocusCut \
+  -configuration Release \
+  -destination 'platform=macOS' \
+  -derivedDataPath "$BUILD_DIR/dd" \
+  "${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"}"
+
+APP_BUILT="$BUILD_DIR/dd/Build/Products/Release/FocusCut.app"
+if [ ! -d "$APP_BUILT" ]; then
+  echo "错误：未找到编译产物 $APP_BUILT" >&2
+  exit 1
+fi
+
+echo "==> 3/4 覆盖安装到 /Applications/FocusCut.app"
+killall FocusCut 2>/dev/null || true
+rm -rf /Applications/FocusCut.app
+ditto "$APP_BUILT" /Applications/FocusCut.app
+echo "已覆盖安装：/Applications/FocusCut.app"
+
+echo "==> 4/4 运行全量功能验证 (scripts/verify.sh)"
+bash scripts/verify.sh
+
+echo "==> 启动 FocusCut.app"
+open /Applications/FocusCut.app

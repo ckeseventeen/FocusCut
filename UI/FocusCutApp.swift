@@ -80,7 +80,11 @@ struct FocusCutApp: App {
         }
 
         Window("录制控制台", id: "recorder") {
-            MenuBarRecorderView(model: bridge.recorderModel, isStandaloneWindow: true)
+            MenuBarRecorderView(
+                model: bridge.recorderModel,
+                teleprompterModel: bridge.teleprompterModel,
+                isStandaloneWindow: true
+            )
                 .environment(\.designTokens, tokens)
                 .onAppear {
                     bridge.setRecorderWindowVisible(true)
@@ -177,7 +181,10 @@ private struct MenuBarExtraContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            MenuBarRecorderView(model: bridge.recorderModel)
+            MenuBarRecorderView(
+                model: bridge.recorderModel,
+                teleprompterModel: bridge.teleprompterModel
+            )
 
             Divider()
 

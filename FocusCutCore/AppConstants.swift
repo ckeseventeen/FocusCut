@@ -170,6 +170,35 @@ public enum AppConstants {
     /// `timeline.history/` 里保留的快照数量上限，超出后丢弃最旧的（D5）。
     public static let snapshotRetentionCount: Int = 50
 
+    // MARK: - 隐身提词器与脚本对齐
+
+    /// 提词器匀速兜底模式默认语速（字或词 / 分钟）。
+    public static let prompterDefaultWPM: Int = 180
+
+    /// 提词器连续未命中锚点后进入「自由发挥悬停」的等待阈值：2.5 秒。
+    public static let prompterHoldThresholdUs: Int64 = 2_500_000
+
+    /// 自由发挥悬停期间向后监听回接的句子滑动窗口大小。
+    public static let prompterReentryWindowSentences: Int = 3
+
+    /// 单句语音跟随推进所需的最低锚点权重命中比例。
+    public static let prompterMinAnchorMatchRatio: Double = 0.45
+
+    /// 提词器顶置窄幅浮窗默认宽度与高度（pt）。
+    public static let prompterHUDDefaultWidth: Double = 408
+    public static let prompterHUDDefaultHeight: Double = 136
+
+    // MARK: - 音频响度归一化与智能避让
+
+    /// 导出成片的目标响度（LUFS 近似值）。
+    public static let audioTargetLufs: Double = -14.0
+
+    /// 导出成片的真峰值安全上限（dBFS），防止削波失真。
+    public static let audioTruePeakLimitDbfs: Double = -1.0
+
+    /// 智能避让人像画中画时的额外安全边距（归一化画布比例）。
+    public static let zoomPortraitAvoidPadding: Double = 0.04
+
     // MARK: - 工程包
 
     /// 当前工程包格式版本（D1）。

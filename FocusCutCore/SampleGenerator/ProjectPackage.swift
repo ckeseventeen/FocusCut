@@ -18,6 +18,8 @@ public struct ProjectPackage: Sendable {
     public var timelineJSON: URL { root.appendingPathComponent("data/timeline.json") }
     public var transcriptJSON: URL { root.appendingPathComponent("data/transcript.json") }
     public var mouseEventsJSONL: URL { root.appendingPathComponent("data/mouse_events.jsonl") }
+    public var scriptJSON: URL { root.appendingPathComponent("data/script.json") }
+    public var prompterTelemetryJSON: URL { root.appendingPathComponent("data/prompter_telemetry.json") }
     public var expectedJSON: URL { root.appendingPathComponent("expected.json") }
     public var mediaDirectory: URL { root.appendingPathComponent("media") }
     public var dataDirectory: URL { root.appendingPathComponent("data") }
@@ -50,6 +52,28 @@ public struct ProjectPackage: Sendable {
     /// 读 `data/mouse_events.jsonl`。
     public func loadMouseEvents() throws -> [MouseEvent] {
         try MouseEventJSONL.decode(String(contentsOf: mouseEventsJSONL, encoding: .utf8))
+    }
+
+    /// 读 `data/script.json`（若未配置提词脚本则返回 nil）。
+    public func loadScript() throws -> ScriptDocument? {
+        guard FileManager.default.fileExists(atPath: scriptJSON.path) else { return nil }
+        return try JSONDecoder().decode(ScriptDocument.self, from: Data(contentsOf: scriptJSON))
+    }
+
+    /// 读 `data/prompter_telemetry.json`（若无遥测记录则返回 nil）。
+    public func loadPrompterTelemetry() throws -> PrompterTelemetry? {
+        guard FileManager.default.fileExists(atPath: prompterTelemetryJSON.path) else { return nil }
+        return try JSONDecoder().decode(PrompterTelemetry.self, from: Data(contentsOf: prompterTelemetryJSON))
+    }
+
+    /// 原子写入提词脚本 `data/script.json`。
+    public func saveScript(_ script: ScriptDocument) throws {
+        try writeJSON(script, to: scriptJSON)
+    }
+
+    /// 原子写入提词器遥测 `data/prompter_telemetry.json`。
+    public func savePrompterTelemetry(_ telemetry: PrompterTelemetry) throws {
+        try writeJSON(telemetry, to: prompterTelemetryJSON)
     }
 
     /// 读合成样本的已知答案 `expected.json`。非合成样本没有这个文件。

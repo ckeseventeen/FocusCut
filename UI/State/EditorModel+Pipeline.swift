@@ -57,6 +57,15 @@ extension EditorModel {
         }
     }
 
+    /// 本地一键脚本对齐粗剪（对照提词器脚本去 NG、纠术语、保护自由发挥区间）。
+    func requestScriptRoughCut() {
+        if let onRequestScriptRoughCut {
+            onRequestScriptRoughCut()
+        } else {
+            setPipelineMessageSilently("当前为演示夹具，请先打开或录制带脚本的真实工程")
+        }
+    }
+
     func applyOfflineSilenceCutInMemory() {
         let silences = transcript.silences
         guard !silences.isEmpty else {

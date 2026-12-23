@@ -15,7 +15,8 @@ public enum ZoomClusterer {
         from events: [MouseEvent],
         sourceDurationUs: Int64,
         keepRanges: [TimeRange]? = nil,
-        scale: Double = AppConstants.zoomDefaultScale
+        scale: Double = AppConstants.zoomDefaultScale,
+        portraitAvoidance: PortraitAvoidance? = nil
     ) -> [Zoom] {
         guard sourceDurationUs > 0 else { return [] }
 
@@ -129,12 +130,14 @@ public enum ZoomClusterer {
             }
         }
 
-        // 3. 若指定了 keepRanges，确保每个 zoom 严格落在其所属的单个 keep 段内。
+        // 3. 若指定了 keepRanges，确保每个 zoom 严格落在其所属的单个 keep 段内；
+        //    若指定了 portraitAvoidance，自动把落入人像画中画遮挡区的焦点平滑推离。
         var finalZooms: [Zoom] = []
         var counter = 1
 
         for candidate in candidates {
             let range = TimeRange(startUs: candidate.startUs, endUs: candidate.endUs)
+            let adjustedTarget = adjustTarget(candidate.target, avoiding: portraitAvoidance)
             if let keepRanges, let keepIndex = candidate.keepIndex {
                 let keep = keepRanges[keepIndex]
                 let clippedStart = max(range.startUs, keep.startUs)
@@ -144,7 +147,7 @@ public enum ZoomClusterer {
                     id: String(format: "zoom_%04d", counter),
                     sourceStartUs: clippedStart,
                     sourceEndUs: clippedEnd,
-                    targetPoint: candidate.target,
+                    targetPoint: adjustedTarget,
                     scale: clampedScale,
                     easing: .spring
                 ))
@@ -154,7 +157,7 @@ public enum ZoomClusterer {
                     id: String(format: "zoom_%04d", counter),
                     sourceStartUs: range.startUs,
                     sourceEndUs: range.endUs,
-                    targetPoint: candidate.target,
+                    targetPoint: adjustedTarget,
                     scale: clampedScale,
                     easing: .spring
                 ))
@@ -163,5 +166,87 @@ public enum ZoomClusterer {
         }
 
         return finalZooms
+    }
+
+    /// 人像画中画避让配置（供智能构图防止缩放后摄像头遮挡操作焦点）。
+    public struct PortraitAvoidance: Equatable, Sendable {
+        public let corner: String
+        public let normalizedWidth: Double
+        public let normalizedHeight: Double
+
+        public init(corner: String, portraitScale: Double, portraitShape: String = "circle") {
+            self.corner = corner
+            let h = min(max(portraitScale, AppConstants.portraitMinScale), AppConstants.portraitMaxScale)
+            let w = portraitShape == "circle" ? (h * 9.0 / 16.0) : (h * 4.0 / 3.0 * 9.0 / 16.0)
+            self.normalizedHeight = h + AppConstants.zoomPortraitAvoidPadding
+            self.normalizedWidth = w + AppConstants.zoomPortraitAvoidPadding
+        }
+
+        public static func from(style: Style) -> PortraitAvoidance? {
+            guard style.portraitMode != "off" else { return nil }
+            return PortraitAvoidance(
+                corner: style.portraitCorner,
+                portraitScale: style.portraitScale,
+                portraitShape: style.portraitShape
+            )
+        }
+    }
+
+    private static func adjustTarget(
+        _ point: TargetPoint,
+        avoiding avoidance: PortraitAvoidance?
+    ) -> TargetPoint {
+        guard let avoidance else { return point }
+        let margin = 0.055
+        let w = avoidance.normalizedWidth
+        let h = avoidance.normalizedHeight
+
+        let minX: Double
+        let maxX: Double
+        let minY: Double
+        let maxY: Double
+        switch avoidance.corner {
+        case "top_left":
+            minX = margin; maxX = min(1.0, margin + w)
+            minY = margin; maxY = min(1.0, margin + h)
+        case "top_right":
+            minX = max(0.0, 1.0 - margin - w); maxX = 1.0 - margin
+            minY = margin; maxY = min(1.0, margin + h)
+        case "center_left":
+            minX = margin; maxX = min(1.0, margin + w)
+            minY = max(0.0, 0.5 - h * 0.5); maxY = min(1.0, 0.5 + h * 0.5)
+        case "center_right":
+            minX = max(0.0, 1.0 - margin - w); maxX = 1.0 - margin
+            minY = max(0.0, 0.5 - h * 0.5); maxY = min(1.0, 0.5 + h * 0.5)
+        case "bottom_left":
+            minX = margin; maxX = min(1.0, margin + w)
+            minY = max(0.0, 1.0 - margin - h); maxY = 1.0 - margin
+        default:
+            minX = max(0.0, 1.0 - margin - w); maxX = 1.0 - margin
+            minY = max(0.0, 1.0 - margin - h); maxY = 1.0 - margin
+        }
+
+        guard point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY else {
+            return point
+        }
+
+        // 始终向画布中心安全区推离，避免把缩放焦点推向屏幕边缘留白。
+        var nx = point.x
+        var ny = point.y
+        let preferLeft = avoidance.corner.hasSuffix("right")
+        let preferUp = avoidance.corner.hasPrefix("bottom")
+        let horizDist = preferLeft ? abs(point.x - minX) : abs(maxX - point.x)
+        let vertDist = preferUp ? abs(point.y - minY) : abs(maxY - point.y)
+
+        if avoidance.corner.hasPrefix("center") || horizDist <= vertDist {
+            nx = preferLeft ? (minX - 0.02) : (maxX + 0.02)
+        } else {
+            ny = preferUp ? (minY - 0.02) : (maxY + 0.02)
+        }
+
+        return TargetPoint(
+            x: min(max(SchemaLimits.targetPointMin, nx), SchemaLimits.targetPointMax),
+            y: min(max(SchemaLimits.targetPointMin, ny), SchemaLimits.targetPointMax)
+        )
     }
 }

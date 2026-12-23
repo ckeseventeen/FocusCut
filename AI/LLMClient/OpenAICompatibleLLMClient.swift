@@ -204,7 +204,8 @@ public enum RoughCutService {
                 timeline.zooms = ZoomClusterer.generateZooms(
                     from: events,
                     sourceDurationUs: project.sourceDurationUs,
-                    keepRanges: keepRanges
+                    keepRanges: keepRanges,
+                    portraitAvoidance: ZoomClusterer.PortraitAvoidance.from(style: project.style)
                 )
             }
         } else if FileManager.default.fileExists(atPath: package.timelineJSON.path) {
@@ -254,11 +255,21 @@ public enum RoughCutService {
             ])
         }
 
+        let script = try? package.loadScript()
+        let telemetry = try? package.loadPrompterTelemetry()
+        let effectiveInstructions = script.map {
+            ScriptAlignedRoughCut.buildAugmentedInstructions(
+                script: $0,
+                telemetry: telemetry,
+                baseInstructions: instructions
+            )
+        } ?? instructions
+
         let request = RoughCutRequest(
             sourceDurationUs: project.sourceDurationUs,
             transcript: transcript,
             currentTimeline: baseTimeline,
-            instructions: instructions
+            instructions: effectiveInstructions
         )
 
         var lastError: Error?
@@ -304,7 +315,7 @@ public enum RoughCutService {
         )
     }
 
-    private static func defaultLayout(for project: Project) -> Layout {
+    static func defaultLayout(for project: Project) -> Layout {
         let hasIOSOnly = project.tracks.contains { $0.type == .iosScreen }
             && !project.tracks.contains { $0.type == .macScreen }
         return hasIOSOnly ? .iosShowcase : .macWithPip

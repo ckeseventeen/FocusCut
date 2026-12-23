@@ -26,6 +26,10 @@ final class AppRuntimeBridge {
     let recordingSession = RecordingSession()
     let cameraPreviewMonitor = CameraPreviewMonitor()
     let floatingPreviewHUD = FloatingPreviewHUDController()
+    let teleprompterModel = TeleprompterModel()
+    let teleprompterHUD = TeleprompterHUDController()
+    let livePrompterSpeech = LivePrompterSpeechEngine()
+    var teleprompterAutoScrollTask: Task<Void, Never>?
     var isRecorderWindowVisible: Bool = false
     var isMenuBarPopoverVisible: Bool = false
     var livePreviewRefreshTask: Task<Void, Never>?
@@ -76,6 +80,7 @@ final class AppRuntimeBridge {
         self.exportModel = ExportModel(timelineDurationUs: Fixtures.editor().timelineDurationUs)
 
         bindRecorderCallbacks()
+        bindTeleprompterCallbacks()
         bindProjectListCallbacks()
         bindEditorAndExportCallbacks()
         startPermissionNotificationObserver()

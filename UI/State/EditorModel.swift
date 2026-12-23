@@ -50,6 +50,7 @@ final class EditorModel {
     var onRequestTranscribe: (() -> Void)?
     var onCancelTranscribe: (() -> Void)?
     var onRequestOfflineSilenceCut: (() -> Void)?
+    var onRequestScriptRoughCut: (() -> Void)?
     var onRequestLLMRoughCut: (() -> Void)?
     var onPlayheadOrStyleChanged: (() -> Void)?
     var onPlaybackChanged: ((Bool, Int64) -> Void)?
