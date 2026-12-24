@@ -226,8 +226,8 @@ public enum AppConstants {
     /// 点击/按键活动保护缓冲半径（500 毫秒）。
     public static let idleActivityPaddingUs: Int64 = 500_000
 
-    /// 缩放节奏防抽搐的最短有效时长（1.2 秒）。
-    public static let zoomMinEffectiveDurationUs: Int64 = 1_200_000
+    /// 缩放节奏防抽搐的最短有效时长（900 毫秒 = 2×过渡时长；低于单次点击默认缩放时长 450+600=1050 毫秒，避免误删单点缩放）。
+    public static let zoomMinEffectiveDurationUs: Int64 = 900_000
 
     /// 体检推荐的常规缩放倍率上限。
     public static let zoomAuditMaxRecommendedScale: Double = 2.2

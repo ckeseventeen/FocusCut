@@ -146,7 +146,7 @@ struct OilStudioParityTests {
     }
 
     @Test("光标静止淡出与滚动点击缩放过滤")
-    func cursorIdleFadeAndScrollZoomFilter() {
+    func cursorIdleFadeAndScrollZoomFilter() throws {
         let events = [
             MouseEvent(tUs: 0, type: .move, x: 0.2, y: 0.2),
             MouseEvent(tUs: 500_000, type: .leftDown, x: 0.2, y: 0.2),
@@ -171,7 +171,8 @@ struct OilStudioParityTests {
             minDurationUs: AppConstants.zoomMinEffectiveDurationUs
         )
         #expect(filtered.count == 1)
-        #expect(abs(filtered[0].targetPoint.x - 0.3) < 0.01)
+        let firstZoom = try #require(filtered.first)
+        #expect(abs(firstZoom.targetPoint.x - 0.3) < 0.01)
     }
 
     @Test("双指纹提案校验、风险标记、打码落盘与体检器")
