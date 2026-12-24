@@ -127,11 +127,14 @@ struct TeleprompterHUDView: View {
                         Text(keyword)
                             .font(.callout.weight(.semibold))
                             .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(AppConstants.prompterMinimumTextScale)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.16)))
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let next = model.nextSentence {
                     Text("下一条：\(next.cueKeywords.prefix(3).joined(separator: " · "))")
                         .font(.caption)
@@ -144,15 +147,19 @@ struct TeleprompterHUDView: View {
                 Text(current.text)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(AppConstants.prompterCurrentSentenceLineLimit)
+                    .minimumScaleFactor(AppConstants.prompterMinimumTextScale)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
                 if let next = model.nextSentence {
                     Text(next.text)
                         .font(.system(size: 13))
                         .foregroundStyle(.white.opacity(0.52))
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
+            .frame(maxHeight: .infinity, alignment: .topLeading)
         } else {
             Text("尚未输入提词脚本")
                 .font(.callout)
