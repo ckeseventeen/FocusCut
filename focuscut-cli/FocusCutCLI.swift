@@ -57,6 +57,16 @@ struct FocusCutCLI {
             case .transcribe: code = try await Commands.transcribe(options)
             case .roughCut: code = try await Commands.roughCut(options)
             case .export: code = try await Commands.export(options)
+            case .context: code = try Commands.context(options)
+            case .plan: code = try Commands.plan(options)
+            case .audit: code = try Commands.audit(options)
+            case .subtitles: code = try Commands.subtitles(options)
+            case .chapters: code = try Commands.chapters(options)
+            case .idle: code = try Commands.idle(options)
+            case .frame: code = try await Commands.frame(options)
+            case .storyboard: code = try await Commands.storyboard(options)
+            case .cutPreview: code = try Commands.cutPreview(options)
+            case .declareClick: code = try Commands.declareClick(options)
             }
             exit(code)
         } catch let error as CLIError {

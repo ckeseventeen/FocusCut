@@ -66,6 +66,37 @@ extension EditorModel {
         }
     }
 
+    /// 本地一键去口头禅（默认仅清理明确犹豫词与口吃重复，并保护操作重叠词）。
+    func requestFillerCut() {
+        if let onRequestFillerCut {
+            onRequestFillerCut()
+        } else {
+            applyFillerCutInMemory()
+        }
+    }
+
+    func applyFillerCutInMemory() {
+        let suggestion = FillerWordDetector.buildRoughCutSuggestion(
+            from: transcript,
+            mouseEvents: mouseEvents
+        )
+        guard !suggestion.actions.isEmpty else {
+            setPipelineMessageSilently(suggestion.summary)
+            return
+        }
+        guard let result = try? RoughCutApplier.apply(
+            suggestion,
+            to: transcript,
+            baseTimeline: timeline,
+            sourceDurationUs: project.sourceDurationUs
+        ) else {
+            setPipelineMessageSilently("口头禅清理未通过 EDL 校验，原内容已保留")
+            return
+        }
+        commit(result.timeline, style: nil)
+        setPipelineMessageSilently(suggestion.summary)
+    }
+
     func applyOfflineSilenceCutInMemory() {
         let silences = transcript.silences
         guard !silences.isEmpty else {

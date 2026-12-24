@@ -170,6 +170,10 @@ public enum VideoExporter {
         let ciContext = CIContext(options: [.useSoftwareRenderer: false])
         let backdropCache = FrameBackdropCache()
         let smoothedCursor = CursorSmoother.smoothedSamples(from: events)
+        let redactions = (try? package.loadRedactions()) ?? []
+        let subtitleCues: [SubtitleCue] = project.style.subtitlesBurnEnabled
+            ? ((try? package.loadTranscript()).map { SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues } ?? [])
+            : []
         let clock = FrameClock(fps: config.fps)
         let outputSize = CGSize(width: config.width, height: config.height)
         let exportStartedAt = Date()
@@ -224,6 +228,9 @@ public enum VideoExporter {
                         throw VideoExportError.pixelBufferCreationFailed
                     }
 
+                    let activeSubtitle = subtitleCues.isEmpty
+                        ? nil
+                        : SubtitleGenerator.activeCue(atSourceUs: sourceUs, cues: subtitleCues)?.text
                     guard FrameCanvasRenderer.render(
                         into: pb,
                         sourceUs: sourceUs,
@@ -238,7 +245,9 @@ public enum VideoExporter {
                         smoothedCursorSamples: smoothedCursor,
                         portraitQuality: config.portraitQuality,
                         context: ciContext,
-                        backdropCache: backdropCache
+                        backdropCache: backdropCache,
+                        redactions: redactions,
+                        subtitleText: activeSubtitle
                     ) else {
                         throw VideoExportError.pixelBufferCreationFailed
                     }

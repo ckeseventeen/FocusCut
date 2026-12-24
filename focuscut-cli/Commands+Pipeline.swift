@@ -37,6 +37,13 @@ extension Commands {
             return 0
         }
 
+        if options.has("fillers") {
+            let report = try RoughCutService.runOfflineFillerCut(package: package)
+            try Output.printJSON(report)
+            Output.printStatus(report.summary)
+            return 0
+        }
+
         let model = options.optional("model") ?? "gpt-4o-mini"
         let account = options.optional("account") ?? "default"
         let endpointString = options.optional("endpoint") ?? "https://api.openai.com/v1/chat/completions"
@@ -85,8 +92,10 @@ extension Commands {
             exportPreset = .gif
         case "fcpxml":
             exportPreset = .fcpxml
+        case "srt":
+            exportPreset = .srt
         default:
-            Output.printError("未知导出格式 '--format \(format)'，可选 mp4 / gif / fcpxml")
+            Output.printError("未知导出格式 '--format \(format)'，可选 mp4 / gif / fcpxml / srt")
             return 2
         }
 

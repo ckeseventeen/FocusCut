@@ -52,7 +52,17 @@ public final class FocusCutCompositionInstruction: NSObject, AVVideoCompositionI
 /// 标准 `AVVideoCompositing` 合成器实现（spec.md §7.2）。
 public final class FocusCutVideoCompositor: NSObject, AVVideoCompositing {
 
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private static let threadContextKey = "local.focuscut.compositor.ciContext"
+
+    private static func threadLocalCIContext() -> CIContext {
+        let dict = Thread.current.threadDictionary
+        if let existing = dict[threadContextKey] as? CIContext {
+            return existing
+        }
+        let created = CIContext(options: [.useSoftwareRenderer: false])
+        dict[threadContextKey] = created
+        return created
+    }
 
     public var sourcePixelBufferAttributes: [String: any Sendable]? {
         [kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)]
@@ -71,6 +81,7 @@ public final class FocusCutVideoCompositor: NSObject, AVVideoCompositing {
             return
         }
 
+        let ciContext = Self.threadLocalCIContext()
         let compositionUs = Int64(
             CMTimeConvertScale(asyncVideoCompositionRequest.compositionTime, timescale: 1_000_000, method: .default).value
         )

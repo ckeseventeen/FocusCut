@@ -16,12 +16,24 @@ public enum ZoomClusterer {
         sourceDurationUs: Int64,
         keepRanges: [TimeRange]? = nil,
         scale: Double = AppConstants.zoomDefaultScale,
-        portraitAvoidance: PortraitAvoidance? = nil
+        portraitAvoidance: PortraitAvoidance? = nil,
+        filterScrollClicks: Bool = false,
+        minDurationUs: Int64 = 0
     ) -> [Zoom] {
         guard sourceDurationUs > 0 else { return [] }
 
+        let scrollTimes: [Int64] = filterScrollClicks
+            ? events.filter { $0.type == .scroll }.map(\.tUs)
+            : []
         let rawTriggers = events
-            .filter { $0.type == .leftDown || $0.type == .zoomBookmark }
+            .filter { event in
+                if event.type == .zoomBookmark { return true }
+                guard event.type == .leftDown else { return false }
+                if filterScrollClicks && scrollTimes.contains(where: { abs($0 - event.tUs) <= 400_000 }) {
+                    return false
+                }
+                return true
+            }
             .sorted { $0.tUs < $1.tUs }
 
         struct TaggedTrigger {
@@ -142,7 +154,8 @@ public enum ZoomClusterer {
                 let keep = keepRanges[keepIndex]
                 let clippedStart = max(range.startUs, keep.startUs)
                 let clippedEnd = min(range.endUs, keep.endUs)
-                guard clippedStart < clippedEnd else { continue }
+                guard clippedStart < clippedEnd,
+                      clippedEnd - clippedStart >= minDurationUs else { continue }
                 finalZooms.append(Zoom(
                     id: String(format: "zoom_%04d", counter),
                     sourceStartUs: clippedStart,
@@ -153,6 +166,7 @@ public enum ZoomClusterer {
                 ))
                 counter += 1
             } else {
+                guard range.endUs - range.startUs >= minDurationUs else { continue }
                 finalZooms.append(Zoom(
                     id: String(format: "zoom_%04d", counter),
                     sourceStartUs: range.startUs,

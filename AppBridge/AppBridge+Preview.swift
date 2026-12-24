@@ -21,6 +21,9 @@ extension AppRuntimeBridge {
         editorModel.onRequestScriptRoughCut = { [weak self] in
             self?.runScriptAlignedRoughCut()
         }
+        editorModel.onRequestFillerCut = { [weak self] in
+            self?.runOfflineFillerCut()
+        }
         editorModel.onRequestLLMRoughCut = { [weak self] in
             self?.runLLMRoughCut()
         }
@@ -122,7 +125,8 @@ extension AppRuntimeBridge {
             sourceUs: editorModel.playheadUs,
             events: editorModel.mouseEvents,
             smoothedCursorSamples: editorModel.smoothedCursorSamples,
-            outputSize: CGSize(width: 960, height: 540)
+            outputSize: CGSize(width: 960, height: 540),
+            transcript: editorModel.transcript
         )
         pendingPreviewRequest = request
 
@@ -290,6 +294,7 @@ extension AppRuntimeBridge {
         case .uhd4k60: .mp4_4k60
         case .gif: .gif
         case .fcpxml: .fcpxml
+        case .srt: .srt
         }
         let targetURL = exportModel.destinationURL ?? defaultExportURL(for: pkg, spec: spec)
         let normalizeLoudness = exportModel.normalizeLoudness

@@ -9,12 +9,14 @@ public enum ExportFormatPreset: String, CaseIterable, Codable, Sendable {
     case mp4_4k60
     case gif
     case fcpxml
+    case srt
 
     public var defaultFileExtension: String {
         switch self {
         case .mp4_1080p60, .mp4_4k60: return "mp4"
         case .gif: return "gif"
         case .fcpxml: return "fcpxml"
+        case .srt: return "srt"
         }
     }
 }
@@ -121,6 +123,16 @@ public enum ExportService {
                 projectRootURL: package.root
             )
             try package.writeAtomically(Data(xml.utf8), to: destination)
+            framesRendered = 0
+            onProgress?(timeline.timelineDurationUs, timeline.timelineDurationUs, 0)
+        case .srt:
+            guard FileManager.default.fileExists(atPath: package.transcriptJSON.path) else {
+                throw VideoExportError.audioDecodingFailed("缺少 data/transcript.json，请先执行转写后再导出 SRT 字幕")
+            }
+            let transcript = try package.loadTranscript()
+            let (cues, _) = SubtitleGenerator.generate(transcript: transcript, timeline: timeline)
+            let srt = SubtitleGenerator.formatSRT(cues)
+            try package.writeAtomically(Data(srt.utf8), to: destination)
             framesRendered = 0
             onProgress?(timeline.timelineDurationUs, timeline.timelineDurationUs, 0)
         }

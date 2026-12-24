@@ -21,12 +21,21 @@ public struct CursorState: Equatable, Sendable {
     public let clickRippleProgress: Double?
     /// 若最近按下了快捷键，返回组合键文本（如 `⌘K`）；否则为 `nil`。
     public let activeKeystroke: String?
+    /// 光标不透明度（`0...1`），启用静止淡出且长时间无动作时平滑衰减到 `0`。
+    public let opacity: Double
 
-    public init(x: Double, y: Double, clickRippleProgress: Double?, activeKeystroke: String?) {
+    public init(
+        x: Double,
+        y: Double,
+        clickRippleProgress: Double?,
+        activeKeystroke: String?,
+        opacity: Double = 1.0
+    ) {
         self.x = x
         self.y = y
         self.clickRippleProgress = clickRippleProgress
         self.activeKeystroke = activeKeystroke
+        self.opacity = opacity
     }
 }
 
@@ -95,11 +104,12 @@ public enum CursorSmoother {
         return smoothPath(raw)
     }
 
-    /// 计算给定源时间 `us` 处的平滑光标位置、点击波纹和快捷键文本。
+    /// 计算给定源时间 `us` 处的平滑光标位置、点击波纹、快捷键文本与静止淡出不透明度。
     public static func state(
         atUs us: Int64,
         events: [MouseEvent],
-        precomputedSamples: [CursorSample]? = nil
+        precomputedSamples: [CursorSample]? = nil,
+        idleFadeEnabled: Bool = false
     ) -> CursorState? {
         let samples = precomputedSamples ?? smoothedSamples(from: events)
         guard !samples.isEmpty else { return nil }
@@ -128,7 +138,47 @@ public enum CursorSmoother {
             }
         }
 
-        return CursorState(x: cx, y: cy, clickRippleProgress: ripple, activeKeystroke: keystroke)
+        let opacity = idleFadeEnabled
+            ? computeIdleOpacity(atUs: us, events: events, samples: samples)
+            : 1.0
+
+        return CursorState(
+            x: cx,
+            y: cy,
+            clickRippleProgress: ripple,
+            activeKeystroke: keystroke,
+            opacity: opacity
+        )
+    }
+
+    private static func computeIdleOpacity(
+        atUs us: Int64,
+        events: [MouseEvent],
+        samples: [CursorSample]
+    ) -> Double {
+        var lastActiveUs = samples[0].tUs
+        var lastMovedSample = samples[0]
+
+        for sample in samples where sample.tUs <= us {
+            if hypot(sample.x - lastMovedSample.x, sample.y - lastMovedSample.y) >= 0.003 {
+                lastActiveUs = max(lastActiveUs, sample.tUs)
+                lastMovedSample = sample
+            }
+        }
+        for event in events where event.tUs <= us {
+            switch event.type {
+            case .leftDown, .leftUp, .scroll:
+                lastActiveUs = max(lastActiveUs, event.tUs)
+            case .move, .keyDown, .zoomBookmark:
+                continue
+            }
+        }
+
+        let idleElapsed = us - lastActiveUs
+        guard idleElapsed > AppConstants.cursorIdleFadeDelayUs else { return 1.0 }
+        let fadeDuration = max(1, AppConstants.cursorIdleFadeDurationUs)
+        let ramp = Double(idleElapsed - AppConstants.cursorIdleFadeDelayUs) / Double(fadeDuration)
+        return max(0.0, min(1.0, 1.0 - ramp))
     }
 
     private static func interpolatePosition(atUs us: Int64, samples: [CursorSample]) -> (Double, Double) {

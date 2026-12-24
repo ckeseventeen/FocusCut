@@ -12,6 +12,27 @@ struct PreviewRenderRequest: Sendable {
     let events: [MouseEvent]
     let smoothedCursorSamples: [CursorSample]
     let outputSize: CGSize
+    let transcript: Transcript
+
+    init(
+        package: ProjectPackage,
+        project: Project,
+        timeline: Timeline,
+        sourceUs: Int64,
+        events: [MouseEvent],
+        smoothedCursorSamples: [CursorSample],
+        outputSize: CGSize,
+        transcript: Transcript = Transcript(language: "zh", model: "", words: [])
+    ) {
+        self.package = package
+        self.project = project
+        self.timeline = timeline
+        self.sourceUs = sourceUs
+        self.events = events
+        self.smoothedCursorSamples = smoothedCursorSamples
+        self.outputSize = outputSize
+        self.transcript = transcript
+    }
 }
 
 /// 后台预览渲染工作线程（复用 `AVAssetImageGenerator`、`CIContext` 与 `FrameBackdropCache`，避免阻塞主线程）。
@@ -55,6 +76,13 @@ actor PreviewRenderWorker {
             sourceUs: request.sourceUs
         )
         let wallpaperCG = loadCustomWallpaper(for: request.project.style, in: request.package)
+        let redactions = (try? request.package.loadRedactions()) ?? []
+        let subtitleText: String? = request.project.style.subtitlesBurnEnabled
+            ? SubtitleGenerator.activeCue(
+                atSourceUs: request.sourceUs,
+                cues: SubtitleGenerator.generate(transcript: request.transcript, timeline: request.timeline).cues
+            )?.text
+            : nil
 
         return FrameCanvasRenderer.renderFrame(
             sourceUs: request.sourceUs,
@@ -69,7 +97,9 @@ actor PreviewRenderWorker {
             smoothedCursorSamples: request.smoothedCursorSamples,
             portraitQuality: .preview,
             context: ciContext,
-            backdropCache: backdropCache
+            backdropCache: backdropCache,
+            redactions: redactions,
+            subtitleText: subtitleText
         )
     }
 
