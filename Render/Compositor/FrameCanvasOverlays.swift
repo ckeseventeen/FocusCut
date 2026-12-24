@@ -198,7 +198,8 @@ enum FrameCanvasOverlays {
             let typesetter = CTTypesetterCreateWithAttributedString(attrStr)
             let suggestedCount = CTTypesetterSuggestLineBreak(typesetter, 0, Double(maxWidth))
             let take = max(1, suggestedCount)
-            let endIdx = str.index(str.startIndex, offsetBy: min(take, str.count), limitedBy: str.endIndex) ?? str.endIndex
+            let utf16End = str.utf16.index(str.utf16.startIndex, offsetBy: min(take, str.utf16.count), limitedBy: str.utf16.endIndex) ?? str.utf16.endIndex
+            let endIdx = utf16End.samePosition(in: str) ?? str.index(after: str.startIndex)
             var piece = String(str[..<endIdx]).trimmingCharacters(in: .whitespaces)
             let nextRemaining = str[endIdx...].trimmingCharacters(in: .whitespaces)
             if lines.count == maxLines - 1 && !nextRemaining.isEmpty {

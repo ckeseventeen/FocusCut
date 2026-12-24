@@ -80,12 +80,12 @@ public enum FrameAuditRenderer {
             }
             : nil
 
-        let ciContext = CIContext(options: [.useSoftwareRenderer: false])
         let size = CGSize(width: 1280, height: 720)
         let screenCG = await extractTrackFrame(package: package, project: project, type: .macScreen, sourceUs: sourceUs)
         let iosCG = await extractTrackFrame(package: package, project: project, type: .iosScreen, sourceUs: sourceUs)
         let camCG = await extractTrackFrame(package: package, project: project, type: .camera, sourceUs: sourceUs)
         let wallpaperCG = MediaTrackImageLoader.loadCustomWallpaper(for: project.style, in: package)
+        let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
         guard let rendered = FrameCanvasRenderer.renderFrame(
             sourceUs: sourceUs,
@@ -147,6 +147,22 @@ public enum FrameAuditRenderer {
         let padX: CGFloat = 24
         let trackW = CGFloat(canvasW) - padX * 2
 
+        let thumbCount = sampleTimes.count
+        let thumbGap: CGFloat = 8
+        let thumbW = (trackW - thumbGap * CGFloat(max(0, thumbCount - 1))) / CGFloat(thumbCount)
+        let thumbH: CGFloat = 136
+        let events = FileManager.default.fileExists(atPath: package.mouseEventsJSONL.path)
+            ? try package.loadMouseEvents()
+            : []
+        let redactions = try package.loadRedactions()
+
+        var screenFrames: [CGImage?] = []
+        screenFrames.reserveCapacity(sampleTimes.count)
+        for sampleUs in sampleTimes {
+            screenFrames.append(await extractTrackFrame(package: package, project: project, type: .macScreen, sourceUs: sampleUs))
+        }
+        let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
         guard let cg = CGContext(
             data: nil,
             width: canvasW,
@@ -163,22 +179,6 @@ public enum FrameAuditRenderer {
         cg.scaleBy(x: 1, y: -1)
         cg.setFillColor(CGColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1))
         cg.fill(CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
-
-        let thumbCount = sampleTimes.count
-        let thumbGap: CGFloat = 8
-        let thumbW = (trackW - thumbGap * CGFloat(max(0, thumbCount - 1))) / CGFloat(thumbCount)
-        let thumbH: CGFloat = 136
-        let events = FileManager.default.fileExists(atPath: package.mouseEventsJSONL.path)
-            ? try package.loadMouseEvents()
-            : []
-        let redactions = try package.loadRedactions()
-
-        var screenFrames: [CGImage?] = []
-        screenFrames.reserveCapacity(sampleTimes.count)
-        for sampleUs in sampleTimes {
-            screenFrames.append(await extractTrackFrame(package: package, project: project, type: .macScreen, sourceUs: sampleUs))
-        }
-        let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
         for (idx, sampleUs) in sampleTimes.enumerated() {
             let x = padX + CGFloat(idx) * (thumbW + thumbGap)
