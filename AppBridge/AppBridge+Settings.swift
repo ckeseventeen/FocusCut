@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 extension AppRuntimeBridge {
 
-    static func makeLLMSettingsModel() -> LLMSettingsModel {
+    static func makeLLMSettingsModel(workspacePath: String = "") -> LLMSettingsModel {
         let defaults = UserDefaults.standard
         let storedEndpoint = defaults.string(forKey: AppConstants.llmEndpointDefaultsKey)
             ?? AppConstants.defaultLLMEndpoint
@@ -22,10 +22,54 @@ extension AppRuntimeBridge {
             hasSavedAPIKey: existingKey?.isEmpty == false,
             transcriptionLanguage: storedLanguage,
             whisperBinaryPath: storedBin,
-            whisperModelPath: storedModelPath
+            whisperModelPath: storedModelPath,
+            workspacePath: workspacePath
         )
         bindLLMSettingsCallbacks(to: model)
         return model
+    }
+
+    func bindWorkspaceSettingsCallbacks() {
+        llmSettingsModel.onChooseWorkspaceDirectory = { [weak self] in
+            guard let self else { return nil }
+            let panel = NSOpenPanel()
+            panel.title = "选择工程存储目录"
+            panel.prompt = "选择"
+            panel.allowsMultipleSelection = false
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = true
+            panel.directoryURL = self.workspaceDirectory
+            guard panel.runModal() == .OK else { return nil }
+            return panel.url
+        }
+
+        llmSettingsModel.onUpdateWorkspaceDirectory = { [weak self] url in
+            guard let self else {
+                return .failure(NSError(
+                    domain: "FocusCut.Workspace",
+                    code: 0,
+                    userInfo: [NSLocalizedDescriptionKey: "运行时状态已释放"]
+                ))
+            }
+            return self.setWorkspaceDirectory(url)
+        }
+
+        llmSettingsModel.onResetWorkspaceDirectory = { [weak self] in
+            guard let self else {
+                return .failure(NSError(
+                    domain: "FocusCut.Workspace",
+                    code: 0,
+                    userInfo: [NSLocalizedDescriptionKey: "运行时状态已释放"]
+                ))
+            }
+            return self.resetWorkspaceDirectory()
+        }
+
+        llmSettingsModel.onRevealWorkspaceDirectory = { [weak self] in
+            guard let self else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([self.workspaceDirectory])
+        }
     }
 
     static func bindLLMSettingsCallbacks(to model: LLMSettingsModel) {

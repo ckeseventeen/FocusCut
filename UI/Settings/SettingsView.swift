@@ -24,7 +24,7 @@ struct SettingsView: View {
                     Label("通用与快捷键", systemImage: "gearshape")
                 }
         }
-        .frame(width: 500, height: 340)
+        .frame(width: 500, height: 370)
     }
 
     private var aiSettingsTab: some View {
@@ -125,20 +125,47 @@ struct SettingsView: View {
         }
     }
 
+    private var currentWorkspacePath: String {
+        model.workspacePath.isEmpty ? workspaceURL.path : model.workspacePath
+    }
+
     private var generalTab: some View {
         Form {
             Section("工程存储位置") {
-                LabeledContent("默认目录") {
-                    Text(workspaceURL.path)
+                LabeledContent("当前目录") {
+                    Text(currentWorkspacePath)
                         .font(.caption.monospaced())
                         .lineLimit(2)
                         .textSelection(.enabled)
                 }
-                Button("在访达中显示", systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([workspaceURL])
+                HStack(spacing: 8) {
+                    Button("更改目录…", systemImage: "folder.badge.plus") {
+                        model.chooseWorkspaceDirectory()
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("在访达中显示", systemImage: "folder") {
+                        if model.onRevealWorkspaceDirectory != nil {
+                            model.revealWorkspaceDirectory()
+                        } else {
+                            NSWorkspace.shared.activateFileViewerSelecting([workspaceURL])
+                        }
+                    }
+                    .buttonStyle(.bordered)
+
+                    Spacer()
+
+                    Button("恢复默认") {
+                        model.resetWorkspaceDirectory()
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
+                Text("切换后，新录制的工程、导入素材和工程库列表将立即使用该目录。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
+
+            statusBanner
 
             Section("常用快捷键") {
                 LabeledContent("新建录制", value: "⌘N")

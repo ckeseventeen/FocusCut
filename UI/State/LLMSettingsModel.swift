@@ -16,6 +16,9 @@ final class LLMSettingsModel {
     var whisperBinaryPath: String
     var whisperModelPath: String
 
+    // 工程存储位置配置
+    var workspacePath: String
+
     private(set) var statusMessage: String?
     private(set) var isStatusError: Bool = false
 
@@ -24,6 +27,10 @@ final class LLMSettingsModel {
     var onSaveTranscription: ((_ language: String, _ binaryPath: String, _ modelPath: String) -> Result<String, Error>)?
     var onBrowseWhisperBinary: (() -> String?)?
     var onBrowseWhisperModel: (() -> String?)?
+    var onChooseWorkspaceDirectory: (() -> URL?)?
+    var onUpdateWorkspaceDirectory: ((_ url: URL) -> Result<String, Error>)?
+    var onResetWorkspaceDirectory: (() -> Result<String, Error>)?
+    var onRevealWorkspaceDirectory: (() -> Void)?
 
     init(
         endpointURLString: String = AppConstants.defaultLLMEndpoint,
@@ -31,7 +38,8 @@ final class LLMSettingsModel {
         hasSavedAPIKey: Bool = false,
         transcriptionLanguage: String = "zh-CN",
         whisperBinaryPath: String = "",
-        whisperModelPath: String = ""
+        whisperModelPath: String = "",
+        workspacePath: String = ""
     ) {
         self.endpointURLString = endpointURLString
         self.modelName = modelName
@@ -39,6 +47,7 @@ final class LLMSettingsModel {
         self.transcriptionLanguage = transcriptionLanguage
         self.whisperBinaryPath = whisperBinaryPath
         self.whisperModelPath = whisperModelPath
+        self.workspacePath = workspacePath
     }
 
     func save() {
@@ -117,6 +126,30 @@ final class LLMSettingsModel {
         if let path = onBrowseWhisperModel?() {
             whisperModelPath = path
             saveTranscription()
+        }
+    }
+
+    func chooseWorkspaceDirectory() {
+        guard let url = onChooseWorkspaceDirectory?() else { return }
+        applyWorkspaceResult(onUpdateWorkspaceDirectory?(url) ?? .success("工程存储位置已更新"))
+    }
+
+    func resetWorkspaceDirectory() {
+        applyWorkspaceResult(onResetWorkspaceDirectory?() ?? .success("已恢复默认工程存储位置"))
+    }
+
+    func revealWorkspaceDirectory() {
+        onRevealWorkspaceDirectory?()
+    }
+
+    private func applyWorkspaceResult(_ result: Result<String, Error>) {
+        switch result {
+        case .success(let message):
+            isStatusError = false
+            statusMessage = message
+        case .failure(let error):
+            isStatusError = true
+            statusMessage = error.localizedDescription
         }
     }
 

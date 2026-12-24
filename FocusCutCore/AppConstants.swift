@@ -159,6 +159,7 @@ public enum AppConstants {
     public static let transcriptionLanguageDefaultsKey: String = "focuscut.transcription.language"
     public static let whisperBinaryPathDefaultsKey: String = "focuscut.whisper.bin"
     public static let whisperModelPathDefaultsKey: String = "focuscut.whisper.model"
+    public static let workspaceDirectoryDefaultsKey: String = "focuscut.workspace.directory"
 
     // MARK: - 外部素材导入
 

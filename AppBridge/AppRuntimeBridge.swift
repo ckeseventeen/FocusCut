@@ -7,7 +7,8 @@ import CoreGraphics
 @Observable
 final class AppRuntimeBridge {
 
-    let workspaceDirectory: URL
+    private(set) var workspaceDirectory: URL
+    private let persistsWorkspacePreference: Bool
     let recorderModel: RecorderModel
     let projectListModel: ProjectListModel
     let llmSettingsModel: LLMSettingsModel
@@ -57,15 +58,39 @@ final class AppRuntimeBridge {
 
     var didInstallActivationObserver = false
 
-    init(workspaceDirectory: URL? = nil) {
+    static func defaultWorkspaceDirectory() -> URL {
         let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
-        let defaultRoot = workspaceDirectory ?? movies.appendingPathComponent("FocusCut", isDirectory: true)
-        self.workspaceDirectory = defaultRoot
-        try? FileManager.default.createDirectory(at: defaultRoot, withIntermediateDirectories: true)
+        return movies.appendingPathComponent("FocusCut", isDirectory: true).standardizedFileURL
+    }
+
+    init(workspaceDirectory: URL? = nil) {
+        self.persistsWorkspacePreference = (workspaceDirectory == nil)
+        let resolvedRoot: URL
+        if let explicit = workspaceDirectory {
+            resolvedRoot = explicit.standardizedFileURL
+        } else if let stored = UserDefaults.standard.string(forKey: AppConstants.workspaceDirectoryDefaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !stored.isEmpty {
+            resolvedRoot = URL(fileURLWithPath: stored, isDirectory: true).standardizedFileURL
+        } else {
+            resolvedRoot = Self.defaultWorkspaceDirectory()
+        }
+
+        let ensuredRoot: URL
+        do {
+            try FileManager.default.createDirectory(at: resolvedRoot, withIntermediateDirectories: true)
+            ensuredRoot = resolvedRoot
+        } catch {
+            let fallback = Self.defaultWorkspaceDirectory()
+            try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)
+            ensuredRoot = fallback
+        }
+
+        self.workspaceDirectory = ensuredRoot
 
         let permStore = PermissionStore(statuses: Self.mappedPermissions())
-        let freeBytes = DiskPreflight.availableBytes(at: defaultRoot)
+        let freeBytes = DiskPreflight.availableBytes(at: ensuredRoot)
         let initialSources = Self.discoverSources()
 
         let recorder = RecorderModel(
@@ -75,10 +100,11 @@ final class AppRuntimeBridge {
         )
         self.recorderModel = recorder
         self.projectListModel = ProjectListModel(projects: [])
-        self.llmSettingsModel = Self.makeLLMSettingsModel()
+        self.llmSettingsModel = Self.makeLLMSettingsModel(workspacePath: ensuredRoot.path)
         self.editorModel = Fixtures.editor()
         self.exportModel = ExportModel(timelineDurationUs: Fixtures.editor().timelineDurationUs)
 
+        bindWorkspaceSettingsCallbacks()
         bindRecorderCallbacks()
         bindTeleprompterCallbacks()
         bindProjectListCallbacks()
@@ -86,6 +112,59 @@ final class AppRuntimeBridge {
         startPermissionNotificationObserver()
         refreshHardwareAndPermissions()
         refreshProjectList()
+    }
+
+    @discardableResult
+    func setWorkspaceDirectory(_ url: URL) -> Result<String, Error> {
+        let candidate = url.standardizedFileURL
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: candidate.path, isDirectory: &isDir) {
+            guard isDir.boolValue else {
+                return .failure(NSError(
+                    domain: "FocusCut.Workspace",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "所选路径不是文件夹：\(candidate.path)"]
+                ))
+            }
+        } else {
+            do {
+                try fm.createDirectory(at: candidate, withIntermediateDirectories: true)
+            } catch {
+                return .failure(NSError(
+                    domain: "FocusCut.Workspace",
+                    code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "无法创建目录：\(error.localizedDescription)"]
+                ))
+            }
+        }
+
+        guard fm.isWritableFile(atPath: candidate.path) else {
+            return .failure(NSError(
+                domain: "FocusCut.Workspace",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "所选目录没有写入权限：\(candidate.path)"]
+            ))
+        }
+
+        workspaceDirectory = candidate
+        llmSettingsModel.workspacePath = candidate.path
+        if persistsWorkspacePreference {
+            if candidate == Self.defaultWorkspaceDirectory() {
+                UserDefaults.standard.removeObject(forKey: AppConstants.workspaceDirectoryDefaultsKey)
+            } else {
+                UserDefaults.standard.set(candidate.path, forKey: AppConstants.workspaceDirectoryDefaultsKey)
+            }
+        }
+        recorderModel.updateAvailableDiskBytes(DiskPreflight.availableBytes(at: candidate))
+        refreshProjectList()
+        return .success("工程存储位置已切换至 \(candidate.lastPathComponent)")
+    }
+
+    @discardableResult
+    func resetWorkspaceDirectory() -> Result<String, Error> {
+        let defaultDir = Self.defaultWorkspaceDirectory()
+        return setWorkspaceDirectory(defaultDir)
     }
 
     func requestOpenEditorWindow() {

@@ -168,6 +168,44 @@ struct TimelineAndSettingsTests {
         #expect(bridge.editingPackage == nil)
     }
 
+    @Test("工程存储目录可切换、自动创建、校验文件并同步刷新设置状态")
+    @MainActor
+    func workspaceDirectorySwitchAndValidation() throws {
+        let wsA = try makeWorkspace()
+        let wsBParent = try makeWorkspace()
+        defer {
+            try? FileManager.default.removeItem(at: wsA)
+            try? FileManager.default.removeItem(at: wsBParent)
+        }
+
+        let bridge = AppRuntimeBridge(workspaceDirectory: wsA)
+        #expect(bridge.workspaceDirectory == wsA.standardizedFileURL)
+        #expect(bridge.llmSettingsModel.workspacePath == wsA.standardizedFileURL.path)
+
+        let newDir = wsBParent.appendingPathComponent("02-录制-FocusCut", isDirectory: true)
+        let okResult = bridge.setWorkspaceDirectory(newDir)
+        if case .failure(let err) = okResult {
+            Issue.record("预期切换成功，但失败：\(err.localizedDescription)")
+        }
+        #expect(FileManager.default.fileExists(atPath: newDir.path))
+        #expect(bridge.workspaceDirectory == newDir.standardizedFileURL)
+        #expect(bridge.llmSettingsModel.workspacePath == newDir.standardizedFileURL.path)
+
+        let plainFile = wsBParent.appendingPathComponent("not-a-dir.txt")
+        try Data("x".utf8).write(to: plainFile)
+        let failResult = bridge.setWorkspaceDirectory(plainFile)
+        if case .success = failResult {
+            Issue.record("预期传入普通文件应失败")
+        }
+        #expect(bridge.workspaceDirectory == newDir.standardizedFileURL)
+
+        bridge.llmSettingsModel.onChooseWorkspaceDirectory = { wsA }
+        bridge.llmSettingsModel.chooseWorkspaceDirectory()
+        #expect(bridge.workspaceDirectory == wsA.standardizedFileURL)
+        #expect(!bridge.llmSettingsModel.isStatusError)
+        #expect(bridge.llmSettingsModel.statusMessage?.contains(wsA.lastPathComponent) == true)
+    }
+
     private func waitUntil(
         timeoutMs: Int = 6_000,
         condition: @MainActor () -> Bool
