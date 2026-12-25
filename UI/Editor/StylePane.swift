@@ -167,6 +167,18 @@ struct StylePane: View {
                     get: { model.style.keystrokeOverlayEnabled },
                     set: { value in model.updateStyle { $0.keystrokeOverlayEnabled = value } }
                 ))
+                Toggle("烧录成片字幕", isOn: Binding(
+                    get: { model.style.subtitlesBurnEnabled },
+                    set: { value in model.updateStyle { $0.subtitlesBurnEnabled = value } }
+                ))
+                Toggle("光标静止淡出", isOn: Binding(
+                    get: { model.style.cursorIdleFadeEnabled },
+                    set: { value in model.updateStyle { $0.cursorIdleFadeEnabled = value } }
+                ))
+                Toggle("缩放时人像缩小避让", isOn: Binding(
+                    get: { model.style.portraitShrinkOnZoom },
+                    set: { value in model.updateStyle { $0.portraitShrinkOnZoom = value } }
+                ))
             }
 
             Section("工程素材（\(model.project.tracks.count) 轨）") {
@@ -221,6 +233,9 @@ struct StylePane: View {
                 screenshotOption("平滑光标", enabled: model.style.cursorEnabled)
                 screenshotOption("点击波纹", enabled: model.style.clickEffectEnabled)
                 screenshotOption("快捷键角标", enabled: model.style.keystrokeOverlayEnabled)
+                screenshotOption("烧录成片字幕", enabled: model.style.subtitlesBurnEnabled)
+                screenshotOption("光标静止淡出", enabled: model.style.cursorIdleFadeEnabled)
+                screenshotOption("缩放时人像缩小避让", enabled: model.style.portraitShrinkOnZoom)
             }
             .font(.callout)
             Spacer(minLength: 0)

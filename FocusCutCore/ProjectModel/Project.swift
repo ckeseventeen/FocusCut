@@ -93,6 +93,12 @@ public struct Style: Codable, Equatable, Sendable {
     public var micMuted: Bool
     /// 系统内录 / 视频原声静音开关（缺省 false）。
     public var systemAudioMuted: Bool
+    /// 是否在预览与 MP4 导出时烧录成片字幕（缺省 false）。
+    public var subtitlesBurnEnabled: Bool
+    /// 光标静止超过阈值后是否平滑淡出（缺省 true）。
+    public var cursorIdleFadeEnabled: Bool
+    /// 镜头推近时是否自动平滑缩小人像画中画以避让画面主体（缺省 true）。
+    public var portraitShrinkOnZoom: Bool
 
     public init(
         wallpaper: String,
@@ -110,7 +116,10 @@ public struct Style: Codable, Equatable, Sendable {
         micVolume: Double = 1.0,
         systemAudioVolume: Double = 1.0,
         micMuted: Bool = false,
-        systemAudioMuted: Bool = false
+        systemAudioMuted: Bool = false,
+        subtitlesBurnEnabled: Bool = false,
+        cursorIdleFadeEnabled: Bool = true,
+        portraitShrinkOnZoom: Bool = true
     ) {
         self.wallpaper = wallpaper
         self.paddingPx = paddingPx
@@ -128,6 +137,9 @@ public struct Style: Codable, Equatable, Sendable {
         self.systemAudioVolume = systemAudioVolume
         self.micMuted = micMuted
         self.systemAudioMuted = systemAudioMuted
+        self.subtitlesBurnEnabled = subtitlesBurnEnabled
+        self.cursorIdleFadeEnabled = cursorIdleFadeEnabled
+        self.portraitShrinkOnZoom = portraitShrinkOnZoom
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -135,6 +147,7 @@ public struct Style: Codable, Equatable, Sendable {
         case cursorEnabled, clickEffectEnabled, keystrokeOverlayEnabled
         case portraitCorner, portraitScale, portraitShape, portraitMirrored
         case micVolume, systemAudioVolume, micMuted, systemAudioMuted
+        case subtitlesBurnEnabled, cursorIdleFadeEnabled, portraitShrinkOnZoom
     }
 
     public init(from decoder: Decoder) throws {
@@ -155,6 +168,9 @@ public struct Style: Codable, Equatable, Sendable {
         systemAudioVolume = try container.decodeIfPresent(Double.self, forKey: .systemAudioVolume) ?? 1.0
         micMuted = try container.decodeIfPresent(Bool.self, forKey: .micMuted) ?? false
         systemAudioMuted = try container.decodeIfPresent(Bool.self, forKey: .systemAudioMuted) ?? false
+        subtitlesBurnEnabled = try container.decodeIfPresent(Bool.self, forKey: .subtitlesBurnEnabled) ?? false
+        cursorIdleFadeEnabled = try container.decodeIfPresent(Bool.self, forKey: .cursorIdleFadeEnabled) ?? true
+        portraitShrinkOnZoom = try container.decodeIfPresent(Bool.self, forKey: .portraitShrinkOnZoom) ?? true
     }
 }
 

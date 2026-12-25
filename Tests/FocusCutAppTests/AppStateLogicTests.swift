@@ -351,5 +351,45 @@ struct AppStateLogicTests {
         list.onDeleteProject = { _ in true }
         list.remove("p1")
         #expect(list.projects.count == initialCount - 1)
+
+        #expect(ExportModel.Spec.srt.fileExtension == "srt")
+        exp.spec = .srt
+        #expect(exp.estimatedBytes > 0)
+        #expect(!exp.supportsAudioLoudness)
+    }
+
+    @Test("EditorModel 一键去口头禅保护操作重叠词并支持撤销")
+    func editorModelFillerCut() {
+        let project = Project(
+            createdAt: "2026-12-24T00:00:00Z",
+            state: .ready,
+            canvas: Canvas(width: 1920, height: 1080, fps: 60),
+            style: Style(
+                wallpaper: "gradient_midnight",
+                paddingPx: 48,
+                cornerRadiusPx: 16,
+                portraitMode: "off",
+                iosBezelEnabled: false
+            ),
+            tracks: [],
+            sourceDurationUs: 5_000_000
+        )
+        let transcript = Transcript(
+            language: "zh",
+            model: "test",
+            words: [
+                Word(text: "你好", startUs: 200_000, endUs: 500_000, confidence: 0.95),
+                Word(text: "嗯", startUs: 600_000, endUs: 850_000, confidence: 0.90),
+                Word(text: "FocusCut", startUs: 1_000_000, endUs: 1_600_000, confidence: 0.95)
+            ]
+        )
+        let timeline = Timeline(segments: [
+            Segment(id: "seg_0001", sourceStartUs: 0, sourceEndUs: 5_000_000, status: .keep, layout: .macWithPip)
+        ])
+        let model = EditorModel(project: project, timeline: timeline, transcript: transcript, mouseEvents: [])
+        let originalDuration = model.timelineDurationUs
+        model.applyFillerCutInMemory()
+        #expect(model.timelineDurationUs < originalDuration)
+        #expect(model.canUndo)
     }
 }

@@ -10,6 +10,7 @@ final class ExportModel {
         case uhd4k60
         case gif
         case fcpxml
+        case srt
 
         var id: String { rawValue }
 
@@ -19,6 +20,7 @@ final class ExportModel {
             case .uhd4k60: return "4K 60fps"
             case .gif: return "GIF 动图"
             case .fcpxml: return "FCPXML"
+            case .srt: return "SRT 字幕"
             }
         }
 
@@ -28,6 +30,7 @@ final class ExportModel {
             case .uhd4k60: return "3840 × 2160 · 60fps · HEVC"
             case .gif: return "960px · 15fps · 循环"
             case .fcpxml: return "FCP / DaVinci 时间线"
+            case .srt: return "成片时间轴 · 标准 .srt"
             }
         }
 
@@ -36,6 +39,7 @@ final class ExportModel {
             case .hd1080, .uhd4k60: return "mp4"
             case .gif: return "gif"
             case .fcpxml: return "fcpxml"
+            case .srt: return "srt"
             }
         }
     }

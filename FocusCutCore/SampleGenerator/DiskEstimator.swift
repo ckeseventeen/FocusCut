@@ -66,8 +66,12 @@ public enum DiskEstimator {
         width: Int,
         durationUs: Int64,
         isGIF: Bool = false,
-        isFCPXML: Bool = false
+        isFCPXML: Bool = false,
+        isSRT: Bool = false
     ) -> Int64 {
+        if isSRT {
+            return 8_192
+        }
         if isFCPXML {
             return 16_384
         }

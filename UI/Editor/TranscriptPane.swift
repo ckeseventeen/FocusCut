@@ -121,6 +121,12 @@ struct TranscriptPane: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .help("对照提词器脚本自动删去 NG 重录、修正术语并保护自由发挥区间")
+                        Button("去口头禅", systemImage: "text.badge.minus") {
+                            model.requestFillerCut()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("按整词清理明确犹豫词（嗯/呃/um/uh）与口吃重复，自动保护操作画面")
                     }
                     Button("去静音", systemImage: "waveform.slash") {
                         model.requestOfflineSilenceCut()

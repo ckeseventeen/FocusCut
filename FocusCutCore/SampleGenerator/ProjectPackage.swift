@@ -20,11 +20,13 @@ public struct ProjectPackage: Sendable {
     public var mouseEventsJSONL: URL { root.appendingPathComponent("data/mouse_events.jsonl") }
     public var scriptJSON: URL { root.appendingPathComponent("data/script.json") }
     public var prompterTelemetryJSON: URL { root.appendingPathComponent("data/prompter_telemetry.json") }
+    public var redactionsJSON: URL { root.appendingPathComponent("data/redactions.json") }
     public var expectedJSON: URL { root.appendingPathComponent("expected.json") }
     public var mediaDirectory: URL { root.appendingPathComponent("media") }
     public var dataDirectory: URL { root.appendingPathComponent("data") }
     public var historyDirectory: URL { root.appendingPathComponent("timeline.history") }
     public var derivedDirectory: URL { root.appendingPathComponent("derived") }
+    public var proposalsDirectory: URL { derivedDirectory.appendingPathComponent("proposals") }
     public var assetsDirectory: URL { root.appendingPathComponent("assets") }
 
     /// 轨道文件相对工程包根目录的 URL。
@@ -66,6 +68,12 @@ public struct ProjectPackage: Sendable {
         return try JSONDecoder().decode(PrompterTelemetry.self, from: Data(contentsOf: prompterTelemetryJSON))
     }
 
+    /// 读 `data/redactions.json`（若未配置打码区域则返回空数组）。
+    public func loadRedactions() throws -> [RedactionRegion] {
+        guard FileManager.default.fileExists(atPath: redactionsJSON.path) else { return [] }
+        return try JSONDecoder().decode(RedactionDocument.self, from: Data(contentsOf: redactionsJSON)).regions
+    }
+
     /// 原子写入提词脚本 `data/script.json`。
     public func saveScript(_ script: ScriptDocument) throws {
         try writeJSON(script, to: scriptJSON)
@@ -74,6 +82,11 @@ public struct ProjectPackage: Sendable {
     /// 原子写入提词器遥测 `data/prompter_telemetry.json`。
     public func savePrompterTelemetry(_ telemetry: PrompterTelemetry) throws {
         try writeJSON(telemetry, to: prompterTelemetryJSON)
+    }
+
+    /// 原子写入隐私打码区域 `data/redactions.json`。
+    public func saveRedactions(_ regions: [RedactionRegion]) throws {
+        try writeJSON(RedactionDocument(regions: regions), to: redactionsJSON)
     }
 
     /// 读合成样本的已知答案 `expected.json`。非合成样本没有这个文件。

@@ -25,7 +25,10 @@ public enum FrameCanvasRenderer {
         smoothedCursorSamples: [CursorSample]? = nil,
         portraitQuality: PortraitSegmenter.Quality = .preview,
         context: CIContext,
-        backdropCache: FrameBackdropCache? = nil
+        backdropCache: FrameBackdropCache? = nil,
+        redactions: [RedactionRegion] = [],
+        subtitleText: String? = nil,
+        disableZoom: Bool = false
     ) -> CGImage? {
         let width = max(2, Int(outputSize.width.rounded()))
         let height = max(2, Int(outputSize.height.rounded()))
@@ -55,7 +58,10 @@ public enum FrameCanvasRenderer {
             smoothedCursorSamples: smoothedCursorSamples,
             portraitQuality: portraitQuality,
             context: context,
-            backdropCache: backdropCache
+            backdropCache: backdropCache,
+            redactions: redactions,
+            subtitleText: subtitleText,
+            disableZoom: disableZoom
         )
         return cg.makeImage()
     }
@@ -75,7 +81,10 @@ public enum FrameCanvasRenderer {
         smoothedCursorSamples: [CursorSample]? = nil,
         portraitQuality: PortraitSegmenter.Quality = .exportAccurate,
         context: CIContext,
-        backdropCache: FrameBackdropCache? = nil
+        backdropCache: FrameBackdropCache? = nil,
+        redactions: [RedactionRegion] = [],
+        subtitleText: String? = nil,
+        disableZoom: Bool = false
     ) -> Bool {
         CVPixelBufferLockBaseAddress(pixelBuffer, [])
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
@@ -110,7 +119,10 @@ public enum FrameCanvasRenderer {
             smoothedCursorSamples: smoothedCursorSamples,
             portraitQuality: portraitQuality,
             context: context,
-            backdropCache: backdropCache
+            backdropCache: backdropCache,
+            redactions: redactions,
+            subtitleText: subtitleText,
+            disableZoom: disableZoom
         )
         return true
     }
@@ -129,7 +141,10 @@ public enum FrameCanvasRenderer {
         smoothedCursorSamples: [CursorSample]?,
         portraitQuality: PortraitSegmenter.Quality,
         context: CIContext,
-        backdropCache: FrameBackdropCache?
+        backdropCache: FrameBackdropCache?,
+        redactions: [RedactionRegion],
+        subtitleText: String?,
+        disableZoom: Bool
     ) {
         cg.translateBy(x: 0, y: outputSize.height)
         cg.scaleBy(x: 1, y: -1)
@@ -140,7 +155,9 @@ public enum FrameCanvasRenderer {
         let heightScale = outputSize.height / CGFloat(max(1, project.canvas.height))
         let padding = max(0, CGFloat(project.style.paddingPx) * heightScale)
         let cornerRadius = max(0, CGFloat(project.style.cornerRadiusPx) * heightScale)
-        let zoom = ZoomEvaluator.evaluate(atUs: sourceUs, zooms: timeline.zooms)
+        let zoom = disableZoom
+            ? EvaluatedZoom(scale: 1.0, target: TargetPoint(x: 0.5, y: 0.5))
+            : ZoomEvaluator.evaluate(atUs: sourceUs, zooms: timeline.zooms)
 
         let rawContentRect = CGRect(
             x: padding,
@@ -205,10 +222,22 @@ public enum FrameCanvasRenderer {
             FrameCanvasPrimitives.drawSyntheticCodeScreen(in: zoomedRect, cg: cg, isIOS: layout == .iosShowcase)
         }
 
+        if layout == .macWithPip && !redactions.isEmpty {
+            FrameCanvasOverlays.drawRedactions(
+                redactions,
+                sourceUs: sourceUs,
+                primaryImage: primaryImage,
+                zoomedRect: zoomedRect,
+                context: context,
+                in: cg
+            )
+        }
+
         let cursorState = CursorSmoother.state(
             atUs: sourceUs,
             events: events,
-            precomputedSamples: smoothedCursorSamples
+            precomputedSamples: smoothedCursorSamples,
+            idleFadeEnabled: project.style.cursorIdleFadeEnabled
         )
         if project.style.cursorEnabled, layout == .macWithPip, let cursorState {
             let cx = zoomedRect.minX + CGFloat(cursorState.x) * zoomedRect.width
@@ -221,7 +250,12 @@ public enum FrameCanvasRenderer {
                     in: cg
                 )
             }
-            FrameCanvasPrimitives.drawCursorArrow(at: CGPoint(x: cx, y: cy), baseHeight: outputSize.height, in: cg)
+            if cursorState.opacity > 0.01 {
+                cg.saveGState()
+                cg.setAlpha(CGFloat(cursorState.opacity))
+                FrameCanvasPrimitives.drawCursorArrow(at: CGPoint(x: cx, y: cy), baseHeight: outputSize.height, in: cg)
+                cg.restoreGState()
+            }
         }
         cg.restoreGState()
 
@@ -230,10 +264,18 @@ public enum FrameCanvasRenderer {
         }
 
         if layout == .macWithPip && project.style.portraitMode != "off" && project.tracks.contains(where: { $0.type == .camera }) {
-            let clampedScale = min(
+            let baseScale = min(
                 max(project.style.portraitScale, AppConstants.portraitMinScale),
                 AppConstants.portraitMaxScale
             )
+            let zoomFactor: Double
+            if project.style.portraitShrinkOnZoom && zoom.scale > 1.02 {
+                let t = min(1.0, (zoom.scale - 1.0) / 0.5)
+                zoomFactor = 1.0 - (1.0 - AppConstants.portraitZoomShrinkScale) * t
+            } else {
+                zoomFactor = 1.0
+            }
+            let clampedScale = max(AppConstants.portraitMinScale * 0.7, baseScale * zoomFactor)
             let portraitHeight = max(24, (outputSize.height * clampedScale).rounded())
             let isCircle = project.style.portraitShape == "circle"
             let portraitWidth = isCircle ? portraitHeight : min(outputSize.width * 0.85, (portraitHeight * 4.0 / 3.0).rounded())
@@ -267,8 +309,17 @@ public enum FrameCanvasRenderer {
             cg.restoreGState()
         }
 
-        if project.style.keystrokeOverlayEnabled, let combo = cursorState?.activeKeystroke {
+        let hasKeystroke = project.style.keystrokeOverlayEnabled && cursorState?.activeKeystroke != nil
+        if let combo = cursorState?.activeKeystroke, project.style.keystrokeOverlayEnabled {
             FrameCanvasPrimitives.drawKeystrokePill(combo: combo, canvasSize: outputSize, in: cg)
+        }
+        if project.style.subtitlesBurnEnabled, let subtitleText, !subtitleText.isEmpty {
+            FrameCanvasOverlays.drawSubtitleBanner(
+                text: subtitleText,
+                canvasSize: outputSize,
+                hasKeystrokePill: hasKeystroke,
+                in: cg
+            )
         }
     }
 

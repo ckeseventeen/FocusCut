@@ -206,6 +206,55 @@ public enum AppConstants {
     /// 智能避让人像画中画时的额外安全边距（归一化画布比例）。
     public static let zoomPortraitAvoidPadding: Double = 0.04
 
+    // MARK: - 光标淡出、人像避让与无操作空档
+
+    /// 光标静止多久后开始平滑淡出（2.5 秒）。
+    public static let cursorIdleFadeDelayUs: Int64 = 2_500_000
+
+    /// 光标淡出过渡时长（400 毫秒）。
+    public static let cursorIdleFadeDurationUs: Int64 = 400_000
+
+    /// 镜头推近时人像画中画的自动缩小倍率。
+    public static let portraitZoomShrinkScale: Double = 0.72
+
+    /// 判定无操作空档的最短持续时长（1.5 秒）。
+    public static let idleGapMinDurationUs: Int64 = 1_500_000
+
+    /// 裁剪无操作空档时两端保留的缓冲时长（400 毫秒）。
+    public static let idleGapKeepPaddingUs: Int64 = 400_000
+
+    /// 点击/按键活动保护缓冲半径（500 毫秒）。
+    public static let idleActivityPaddingUs: Int64 = 500_000
+
+    /// 缩放节奏防抽搐的最短有效时长（900 毫秒 = 2×过渡时长；低于单次点击默认缩放时长 450+600=1050 毫秒，避免误删单点缩放）。
+    public static let zoomMinEffectiveDurationUs: Int64 = 900_000
+
+    /// 体检推荐的常规缩放倍率上限。
+    public static let zoomAuditMaxRecommendedScale: Double = 2.2
+
+    // MARK: - 字幕、口头禅、章节与 Agent 提案护栏
+
+    /// 字幕按停顿断句的阈值（350 毫秒）。
+    public static let subtitlePauseBreakUs: Int64 = 350_000
+
+    /// 单条中文字幕建议字符上限。
+    public static let subtitleMaxCJKCharsPerCue: Int = 18
+
+    /// 单条英文/拉丁字幕建议字符上限。
+    public static let subtitleMaxLatinCharsPerCue: Int = 42
+
+    /// 单条字幕最长停留时间（5 秒）。
+    public static let subtitleMaxCueDurationUs: Int64 = 5_000_000
+
+    /// 无脚本时按长停顿自动划分章节的最短停顿阈值（3 秒）。
+    public static let chapterDefaultGapUs: Int64 = 3_000_000
+
+    /// Agent 提案中单条删减超过该时长（30 秒）时默认标为需人工复核。
+    public static let proposalMaxAutoCutUs: Int64 = 30_000_000
+
+    /// 相邻口吃重复词检测的最大间隔（600 毫秒）。
+    public static let stutterRepeatMaxGapUs: Int64 = 600_000
+
     // MARK: - 工程包
 
     /// 当前工程包格式版本（D1）。
