@@ -33,6 +33,14 @@ public enum DesktopActionError: Error, LocalizedError, Sendable {
 /// macOS 原生桌面动作驱动器（NSWorkspace + CGEvent 平滑移鼠/键鼠模拟 + ScreenCaptureKit/Vision 实时 OCR 找按钮）。
 public enum DesktopActionDriver {
 
+    /// 在无界面 CLI 进程中初始化 WindowServer 连接，避免 ScreenCaptureKit / CoreGraphics 触发 `CGS_REQUIRE_INIT` 断言崩溃。
+    @MainActor
+    public static func ensureWindowServerConnection() {
+        let app = NSApplication.shared
+        if app.activationPolicy() == .regular { return }
+        _ = app.setActivationPolicy(.accessory)
+    }
+
     /// 检测鼠标是否进入屏幕左上角 (4×4 px) 急停安全区。
     public static func checkEmergencyStop() throws {
         if let loc = CGEvent(source: nil)?.location, loc.x <= 4 && loc.y <= 4 {

@@ -45,6 +45,7 @@ public enum AutoDemoOrchestrator {
     ) async throws -> AutoDemoReport {
         let issues = DemoScriptValidator.validate(script)
         guard issues.isEmpty else { throw AutoDemoError.invalidScript(issues) }
+        await DesktopActionDriver.ensureWindowServerConnection()
 
         let tempWorkDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("fc-autodemo-\(UUID().uuidString)", isDirectory: true)

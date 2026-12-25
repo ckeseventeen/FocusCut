@@ -28,6 +28,12 @@ public actor WebStageClient {
 
     private var process: Process?
     private var port: Int?
+    private let loopbackSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.connectionProxyDictionary = [:]
+        cfg.timeoutIntervalForRequest = 15
+        return URLSession(configuration: cfg)
+    }()
 
     public init() {}
 
@@ -114,7 +120,7 @@ public actor WebStageClient {
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         request.timeoutInterval = 15
 
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let (data, _) = try await loopbackSession.data(for: request)
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw WebStageError.requestFailed("舞台返回非 JSON 数据")
         }

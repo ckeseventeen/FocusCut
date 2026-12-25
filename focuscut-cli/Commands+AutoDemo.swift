@@ -97,6 +97,9 @@ extension Commands {
 
     static func demoSession(_ options: CLIOptions) async throws -> Int32 {
         let action = try options.require("action").lowercased()
+        if action != "attach-avatar" {
+            await DesktopActionDriver.ensureWindowServerConnection()
+        }
         switch action {
         case "locate-ocr":
             let query = try options.require("ocr")

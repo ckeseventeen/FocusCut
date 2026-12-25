@@ -61,8 +61,16 @@ final class StageHost: NSObject {
     func start(url: URL) {
         window.center()
         window.orderFrontRegardless()
-        webView.load(URLRequest(url: url))
+        loadPage(url)
         listener.start(queue: queue)
+    }
+
+    private func loadPage(_ url: URL) {
+        if url.isFileURL {
+            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            webView.load(URLRequest(url: url))
+        }
     }
 
     private func receive(_ conn: NWConnection, buffer: Data) {
@@ -94,7 +102,7 @@ final class StageHost: NSObject {
         switch path {
         case "/open":
             if let raw = body["url"] as? String, let url = URL(string: raw) {
-                webView.load(URLRequest(url: url))
+                loadPage(url)
                 reply(["ok": true, "url": raw])
             } else {
                 reply(["ok": false, "error": "missing_url"])
@@ -104,7 +112,7 @@ final class StageHost: NSObject {
                 reply(["ok": false, "error": "missing_selector"])
                 return
             }
-            let escaped = (try? JSONSerialization.data(withJSONObject: selector)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+            let escaped = Self.jsLiteral(selector)
             let js = """
             (() => {
               const el = document.querySelector(\(escaped));
@@ -126,8 +134,8 @@ final class StageHost: NSObject {
                 reply(["ok": false, "error": "missing_selector_or_text"])
                 return
             }
-            let escSel = (try? JSONSerialization.data(withJSONObject: selector)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
-            let escText = (try? JSONSerialization.data(withJSONObject: text)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+            let escSel = Self.jsLiteral(selector)
+            let escText = Self.jsLiteral(text)
             let js = """
             (() => {
               const el = document.querySelector(\(escSel));
@@ -177,7 +185,17 @@ final class StageHost: NSObject {
         let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(data.count)\r\nConnection: close\r\n\r\n"
         var payload = Data(header.utf8)
         payload.append(data)
-        conn.send(content: payload, completion: .contentProcessed { _ in conn.cancel() })
+        conn.send(content: payload, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { conn.cancel() }
+        })
+    }
+
+    private static func jsLiteral(_ value: String) -> String {
+        guard let data = try? JSONEncoder().encode(value),
+              let s = String(data: data, encoding: .utf8) else {
+            return "\"\""
+        }
+        return s
     }
 
     private static func contentLength(in headers: String) -> Int {
