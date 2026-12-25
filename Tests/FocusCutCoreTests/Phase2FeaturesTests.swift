@@ -121,4 +121,21 @@ struct Phase2FeaturesTests {
         #expect(style.portraitBeautyEnabled == false)
         #expect(style.autoDuckBgmEnabled == false)
     }
+
+    @Test("SpeechChunkPlanner 沿静音中点切分长音频为 ≤40s 片段，避免 Apple 语音识别截断丢段")
+    func speechChunkPlannerSplitsLongAudioAtSilences() {
+        let durationUs: Int64 = 120_000_000 // 2 分钟
+        let silences = [
+            Silence(startUs: 32_000_000, endUs: 34_000_000), // 中点 33s
+            Silence(startUs: 70_000_000, endUs: 72_000_000)  // 中点 71s
+        ]
+        let chunks = SpeechChunkPlanner.planChunks(durationUs: durationUs, silences: silences, maxChunkUs: 40_000_000)
+        #expect(chunks.count == 4)
+        #expect(chunks[0] == TimeRange(startUs: 0, endUs: 33_000_000))
+        #expect(chunks[1] == TimeRange(startUs: 33_000_000, endUs: 71_000_000))
+        #expect(chunks[2] == TimeRange(startUs: 71_000_000, endUs: 111_000_000))
+        #expect(chunks[3] == TimeRange(startUs: 111_000_000, endUs: 120_000_000))
+        let allUnderLimit = chunks.allSatisfy { $0.durationUs <= 40_000_000 }
+        #expect(allUnderLimit)
+    }
 }

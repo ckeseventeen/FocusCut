@@ -68,4 +68,29 @@ enum FrameCanvasLayout {
             height: rect.height * s
         )
     }
+
+    /// 极速检测摄像头曝光预热期产生的纯黑帧（8×8 采样，避免把黑帧当人像画进白边圆窗）。
+    static func isEffectivelyBlackFrame(_ image: CGImage) -> Bool {
+        let side = 8
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let cg = CGContext(
+            data: &pixels,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return false
+        }
+        cg.interpolationQuality = .low
+        cg.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var maxChannel: UInt8 = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let m = max(pixels[i], max(pixels[i + 1], pixels[i + 2]))
+            if m > maxChannel { maxChannel = m }
+        }
+        return maxChannel <= 28
+    }
 }

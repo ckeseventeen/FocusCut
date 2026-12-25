@@ -150,7 +150,14 @@ actor PreviewRenderWorker {
         generator.requestedTimeToleranceAfter = CMTime(value: 100_000, timescale: 1_000_000)
         generator.maximumSize = CGSize(width: 1280, height: 720)
 
+        if type == .camera && sourceUs < track.startOffsetUs {
+            return nil
+        }
         let mediaUs = max(0, sourceUs - track.startOffsetUs)
+        if type == .camera && mediaUs < 2_000_000 {
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+        }
         let time = CMTime(value: mediaUs, timescale: 1_000_000)
         if let result = try? await generator.image(at: time) {
             return result.image

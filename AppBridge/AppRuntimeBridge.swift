@@ -302,6 +302,14 @@ final class AppRuntimeBridge {
                 model.isAudioMuted = self.isPreviewMuted
                 if initialPlayheadUs > 0 {
                     model.playheadUs = min(initialPlayheadUs, project.sourceDurationUs)
+                } else if let camTrack = project.tracks.first(where: {
+                    $0.type == .camera && MediaTrackImageLoader.isVideoTrack($0) && $0.startOffsetUs > 0
+                }) {
+                    // 默认跳过摄像头启动偏移与短暂曝光预热，首帧预览直接显示清晰人像。
+                    let warmStartUs = camTrack.startOffsetUs + 250_000
+                    if warmStartUs < project.sourceDurationUs {
+                        model.playheadUs = warmStartUs
+                    }
                 }
                 self.previewAudioPlayer.load(
                     package: pkg,

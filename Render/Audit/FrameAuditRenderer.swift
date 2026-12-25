@@ -313,7 +313,15 @@ public enum FrameAuditRenderer {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = maxSize
-        let time = CMTime(value: max(0, sourceUs - track.startOffsetUs), timescale: 1_000_000)
+        if type == .camera && sourceUs < track.startOffsetUs {
+            return nil
+        }
+        let mediaUs = max(0, sourceUs - track.startOffsetUs)
+        if type == .camera && mediaUs < 2_000_000 {
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+        }
+        let time = CMTime(value: mediaUs, timescale: 1_000_000)
         return (try? await generator.image(at: time))?.image
     }
 

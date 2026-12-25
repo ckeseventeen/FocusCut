@@ -68,18 +68,58 @@ public struct OnDeviceSpeechTranscriber: AudioTranscriber {
         }
 
         let resolvedLanguage = Self.resolvedLocaleIdentifier(for: language)
-        let runner = SpeechRecognitionRunner()
-        let words = try await withTaskCancellationHandler {
-            try await runner.run(
-                url: wavURL,
-                language: resolvedLanguage,
-                startOffsetUs: startOffsetUs,
-                maxDurationUs: maxDurationUs,
-                totalUs: totalUs,
-                onProgress: onProgress
-            )
-        } onCancel: {
-            Task { await runner.cancel() }
+        let localSilences = SilenceDetector.detect(in: wave)
+        let chunks = SpeechChunkPlanner.planChunks(durationUs: totalUs, silences: localSilences)
+        var allWords: [Word] = []
+
+        if chunks.count <= 1 {
+            let runner = SpeechRecognitionRunner()
+            allWords = try await withTaskCancellationHandler {
+                try await runner.run(
+                    url: wavURL,
+                    language: resolvedLanguage,
+                    startOffsetUs: startOffsetUs,
+                    maxDurationUs: maxDurationUs,
+                    totalUs: totalUs,
+                    onProgress: onProgress
+                )
+            } onCancel: {
+                Task { await runner.cancel() }
+            }
+        } else {
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("fc-speech-chunks-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+
+            for (idx, chunk) in chunks.enumerated() {
+                try Task.checkCancellation()
+                let sliceWave = Self.sliceWave(wave, range: chunk)
+                guard sliceWave.frameCount > 0 else { continue }
+                let chunkURL = tempDir.appendingPathComponent(String(format: "chunk_%03d.wav", idx))
+                try sliceWave.encoded().write(to: chunkURL, options: .atomic)
+
+                let chunkStartGlobalUs = startOffsetUs + chunk.startUs
+                let chunkMaxUs = min(maxDurationUs, startOffsetUs + chunk.endUs)
+                let runner = SpeechRecognitionRunner()
+                let chunkWords = try await withTaskCancellationHandler {
+                    try await runner.run(
+                        url: chunkURL,
+                        language: resolvedLanguage,
+                        startOffsetUs: chunkStartGlobalUs,
+                        maxDurationUs: chunkMaxUs,
+                        totalUs: chunk.durationUs,
+                        onProgress: { doneUs, _ in
+                            onProgress?(min(totalUs, chunk.startUs + doneUs), totalUs)
+                        }
+                    )
+                } onCancel: {
+                    Task { await runner.cancel() }
+                }
+                allWords.append(contentsOf: chunkWords)
+                onProgress?(min(totalUs, chunk.endUs), totalUs)
+            }
+            allWords.sort { $0.startUs < $1.startUs }
         }
         onProgress?(totalUs, totalUs)
 
@@ -87,9 +127,18 @@ public struct OnDeviceSpeechTranscriber: AudioTranscriber {
             schemaVersion: AppConstants.schemaVersion,
             language: resolvedLanguage.split(separator: "-").first.map(String.init) ?? resolvedLanguage,
             model: "apple_speech_on_device",
-            words: words,
+            words: allWords,
             silences: silences
         )
+    }
+
+    private static func sliceWave(_ wave: PCMWaveFile, range: TimeRange) -> PCMWaveFile {
+        let rate = Int64(max(1, wave.sampleRate))
+        let ch = max(1, wave.channels)
+        let startFrame = max(0, min(wave.frameCount, Int((range.startUs * rate) / 1_000_000)))
+        let endFrame = max(startFrame, min(wave.frameCount, Int((range.endUs * rate) / 1_000_000)))
+        let slice = Array(wave.samples[(startFrame * ch)..<(endFrame * ch)])
+        return PCMWaveFile(sampleRate: wave.sampleRate, channels: ch, bitsPerSample: wave.bitsPerSample, samples: slice)
     }
 
     static func resolvedLocaleIdentifier(for language: String) -> String {

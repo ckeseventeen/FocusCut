@@ -283,51 +283,64 @@ public enum FrameCanvasRenderer {
             FrameCanvasPrimitives.drawIOSBezel(around: contentRect, cornerRadius: cornerRadius, in: cg)
         }
 
-        if layout == .macWithPip && project.style.portraitMode != "off" && project.tracks.contains(where: { $0.type == .camera }) {
-            let baseScale = min(
-                max(project.style.portraitScale, AppConstants.portraitMinScale),
-                AppConstants.portraitMaxScale
-            )
-            let zoomFactor: Double
-            if project.style.portraitShrinkOnZoom && zoom.scale > 1.02 {
-                let t = min(1.0, (zoom.scale - 1.0) / 0.5)
-                zoomFactor = 1.0 - (1.0 - AppConstants.portraitZoomShrinkScale) * t
-            } else {
-                zoomFactor = 1.0
-            }
-            let clampedScale = max(AppConstants.portraitMinScale * 0.7, baseScale * zoomFactor)
-            let portraitHeight = max(24, (outputSize.height * clampedScale).rounded())
-            let isCircle = project.style.portraitShape == "circle"
-            let portraitWidth = isCircle ? portraitHeight : min(outputSize.width * 0.85, (portraitHeight * 4.0 / 3.0).rounded())
-            let margin = outputSize.height * 0.055
-            let pRect = FrameCanvasLayout.portraitRect(
-                corner: project.style.portraitCorner,
-                size: CGSize(width: portraitWidth, height: portraitHeight),
-                margin: margin,
-                outputSize: outputSize
-            )
-            cg.saveGState()
-            cg.setShadow(
-                offset: CGSize(width: 0, height: -outputSize.height * 0.01),
-                blur: outputSize.height * 0.028,
-                color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.42)
-            )
+        if layout == .macWithPip && project.style.portraitMode != "off",
+           let cameraTrack = project.tracks.first(where: { $0.type == .camera }) {
+            let isRealVideoCamera = MediaTrackImageLoader.isVideoTrack(cameraTrack)
+            let isInWarmupWindow = sourceUs < cameraTrack.startOffsetUs + 500_000
+            let usableCameraImage: CGImage?
             if let cameraImage,
-               let portraitCG = PortraitSegmenter.renderPortrait(
-                cameraImage: cameraImage,
-                mode: project.style.portraitMode,
-                shape: project.style.portraitShape,
-                mirrored: project.style.portraitMirrored,
-                beautyEnabled: project.style.portraitBeautyEnabled,
-                quality: portraitQuality,
-                targetSize: pRect.size,
-                context: context
-               ) {
-                FrameCanvasPrimitives.drawCGImageFlipped(portraitCG, in: pRect, cg: cg)
+               !(isRealVideoCamera && isInWarmupWindow && FrameCanvasLayout.isEffectivelyBlackFrame(cameraImage)) {
+                usableCameraImage = cameraImage
             } else {
-                FrameCanvasPrimitives.drawPlaceholderPortrait(in: pRect, cg: cg)
+                usableCameraImage = nil
             }
-            cg.restoreGState()
+
+            if usableCameraImage != nil || !isRealVideoCamera {
+                let baseScale = min(
+                    max(project.style.portraitScale, AppConstants.portraitMinScale),
+                    AppConstants.portraitMaxScale
+                )
+                let zoomFactor: Double
+                if project.style.portraitShrinkOnZoom && zoom.scale > 1.02 {
+                    let t = min(1.0, (zoom.scale - 1.0) / 0.5)
+                    zoomFactor = 1.0 - (1.0 - AppConstants.portraitZoomShrinkScale) * t
+                } else {
+                    zoomFactor = 1.0
+                }
+                let clampedScale = max(AppConstants.portraitMinScale * 0.7, baseScale * zoomFactor)
+                let portraitHeight = max(24, (outputSize.height * clampedScale).rounded())
+                let isCircle = project.style.portraitShape == "circle"
+                let portraitWidth = isCircle ? portraitHeight : min(outputSize.width * 0.85, (portraitHeight * 4.0 / 3.0).rounded())
+                let margin = outputSize.height * 0.055
+                let pRect = FrameCanvasLayout.portraitRect(
+                    corner: project.style.portraitCorner,
+                    size: CGSize(width: portraitWidth, height: portraitHeight),
+                    margin: margin,
+                    outputSize: outputSize
+                )
+                cg.saveGState()
+                cg.setShadow(
+                    offset: CGSize(width: 0, height: -outputSize.height * 0.01),
+                    blur: outputSize.height * 0.028,
+                    color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.42)
+                )
+                if let usableCameraImage,
+                   let portraitCG = PortraitSegmenter.renderPortrait(
+                    cameraImage: usableCameraImage,
+                    mode: project.style.portraitMode,
+                    shape: project.style.portraitShape,
+                    mirrored: project.style.portraitMirrored,
+                    beautyEnabled: project.style.portraitBeautyEnabled,
+                    quality: portraitQuality,
+                    targetSize: pRect.size,
+                    context: context
+                   ) {
+                    FrameCanvasPrimitives.drawCGImageFlipped(portraitCG, in: pRect, cg: cg)
+                } else {
+                    FrameCanvasPrimitives.drawPlaceholderPortrait(in: pRect, cg: cg)
+                }
+                cg.restoreGState()
+            }
         }
 
         let hasKeystroke = project.style.keystrokeOverlayEnabled && cursorState?.activeKeystroke != nil

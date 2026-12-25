@@ -65,12 +65,26 @@ public struct WhisperCLITranscriber: AudioTranscriber {
             return URL(fileURLWithPath: env)
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = [
-            home.appendingPathComponent(".cache/whisper/ggml-large-v3.bin"),
-            home.appendingPathComponent(".cache/whisper/ggml-medium.bin"),
-            home.appendingPathComponent(".cache/whisper/ggml-base.bin")
+        let cacheDir = home.appendingPathComponent(".cache/whisper", isDirectory: true)
+        let preferredNames = [
+            "ggml-large-v3-turbo-q5_0.bin",
+            "ggml-large-v3-turbo.bin",
+            "ggml-large-v3-q5_0.bin",
+            "ggml-large-v3.bin",
+            "ggml-medium-q5_0.bin",
+            "ggml-medium.bin",
+            "ggml-small.bin",
+            "ggml-base.bin"
         ]
-        return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
+        for name in preferredNames {
+            let url = cacheDir.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        if let items = try? FileManager.default.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil),
+           let anyModel = items.first(where: { $0.pathExtension == "bin" && $0.lastPathComponent.hasPrefix("ggml-") }) {
+            return anyModel
+        }
+        return nil
     }
 
     public func transcribe(
@@ -147,16 +161,33 @@ public struct WhisperCLITranscriber: AudioTranscriber {
         }
 
         for seg in decoded.transcription ?? [] {
-            if let tokens = seg.tokens, !tokens.isEmpty {
-                for tok in tokens {
+            let validTokens = (seg.tokens ?? []).filter { tok in
+                let clean = tok.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return !clean.isEmpty && !clean.hasPrefix("[") && tok.offsets != nil
+            }
+            let hasBrokenUTF8 = validTokens.contains { $0.text.contains("\u{FFFD}") }
+            if !validTokens.isEmpty && !hasBrokenUTF8 {
+                for tok in validTokens {
                     let clean = tok.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !clean.isEmpty, !clean.hasPrefix("["), let off = tok.offsets else { continue }
-                    appendClampedWord(text: clean, fromMs: off.from, toMs: off.to, confidence: 0.90)
+                    if let off = tok.offsets {
+                        appendClampedWord(text: clean, fromMs: off.from, toMs: off.to, confidence: 0.90)
+                    }
                 }
             } else if let text = seg.text?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !text.isEmpty,
                       let off = seg.offsets {
-                appendClampedWord(text: text, fromMs: off.from, toMs: off.to, confidence: 0.85)
+                let pieceTiming = DemoStepTiming(
+                    stepIndex: 0,
+                    chapter: nil,
+                    narrate: text,
+                    startUs: off.from * 1_000,
+                    audioDurationUs: max(20_000, (off.to - off.from) * 1_000),
+                    endUs: off.to * 1_000
+                )
+                let splitWords = DemoTimelineBuilder.buildTranscript(timings: [pieceTiming]).words
+                for w in splitWords {
+                    appendClampedWord(text: w.text, fromMs: w.startUs / 1_000, toMs: w.endUs / 1_000, confidence: 0.88)
+                }
             }
         }
 
