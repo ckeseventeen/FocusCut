@@ -160,6 +160,9 @@ public enum AppConstants {
     public static let whisperBinaryPathDefaultsKey: String = "focuscut.whisper.bin"
     public static let whisperModelPathDefaultsKey: String = "focuscut.whisper.model"
     public static let workspaceDirectoryDefaultsKey: String = "focuscut.workspace.directory"
+    public static let lastExportDirectoryDefaultsKey: String = "focuscut.export.lastDirectory"
+    public static let contentFactoryRecordingSubdir: String = "02-录制-FocusCut"
+    public static let contentFactoryExportSubdir: String = "04-导出"
 
     // MARK: - 外部素材导入
 

@@ -26,7 +26,7 @@ if ! xcodebuild -version >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> 1/4 生成 Xcode 工程"
+echo "==> 1/5 生成 Xcode 工程"
 xcodegen generate --quiet
 
 SIGN_ARGS=()
@@ -38,7 +38,7 @@ fi
 BUILD_DIR="$(mktemp -d)"
 trap 'rm -rf "$BUILD_DIR"' EXIT
 
-echo "==> 2/4 编译 Release 版 FocusCut.app"
+echo "==> 2/5 编译 Release 版 FocusCut.app"
 xcodebuild build \
   -scheme FocusCut \
   -configuration Release \
@@ -53,13 +53,22 @@ if [ ! -d "$APP_BUILT" ]; then
 fi
 
 if [ "$SKIP_VERIFY" -eq 0 ]; then
-  echo "==> 3/4 运行全量功能验证 (scripts/verify.sh)"
+  echo "==> 3/5 运行全量功能验证 (scripts/verify.sh)"
   bash scripts/verify.sh
 else
-  echo "==> 3/4 已跳过全量验证 (--skip-verify)"
+  echo "==> 3/5 已跳过全量验证 (--skip-verify)"
 fi
 
-echo "==> 4/4 安全退出旧版并覆盖安装到 /Applications/FocusCut.app"
+echo "==> 4/5 编译并安装 Release 版 focuscut-cli"
+swift build -c release --product focuscut-cli
+CLI_BUILT=".build/release/focuscut-cli"
+if [ -x "$CLI_BUILT" ]; then
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 "$CLI_BUILT" "$HOME/.local/bin/focuscut-cli"
+  echo "已安装 CLI：$HOME/.local/bin/focuscut-cli"
+fi
+
+echo "==> 5/5 安全退出旧版并覆盖安装到 /Applications/FocusCut.app"
 osascript -e 'quit app "FocusCut"' >/dev/null 2>&1 || true
 sleep 1
 killall FocusCut 2>/dev/null || true

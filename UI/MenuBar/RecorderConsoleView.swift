@@ -189,6 +189,33 @@ struct RecorderConsoleView: View {
                             .frame(maxWidth: 220)
                     }
 
+                    HStack(spacing: 12) {
+                        Text("存储目录").font(.callout)
+                        Spacer(minLength: 12)
+                        Menu {
+                            if !model.quickWorkspaceTargets.isEmpty {
+                                Section("检测到项目录制目录") {
+                                    ForEach(model.quickWorkspaceTargets) { target in
+                                        Button("\(target.title) / \(AppConstants.contentFactoryRecordingSubdir)") {
+                                            model.onSelectWorkspaceDirectory?(target.url)
+                                        }
+                                    }
+                                }
+                                Divider()
+                            }
+                            Button("选择其他目录…", systemImage: "folder.badge.plus") {
+                                model.onBrowseWorkspaceDirectory?()
+                            }
+                        } label: {
+                            Label(
+                                model.workspaceDisplayName.isEmpty ? "默认目录" : model.workspaceDisplayName,
+                                systemImage: "folder"
+                            )
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        }
+                    }
+
                     Divider()
 
                     HStack {

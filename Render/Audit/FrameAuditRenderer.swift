@@ -30,14 +30,24 @@ public enum FrameAuditRenderer {
             ? try package.loadMouseEvents()
             : []
         let redactions = try package.loadRedactions()
+        let loadedTranscript = (project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled)
+            ? (try? package.loadTranscript()) : nil
         let subtitleText: String? = project.style.subtitlesBurnEnabled
-            ? (try? package.loadTranscript()).flatMap {
+            ? loadedTranscript.flatMap {
                 SubtitleGenerator.activeCue(
                     atSourceUs: sourceUs,
                     cues: SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues
                 )?.text
             }
             : nil
+        let chapters: [VideoChapter] = project.style.chapterBarEnabled
+            ? ChapterGenerator.generate(
+                timeline: timeline,
+                transcript: loadedTranscript,
+                script: try? package.loadScript(),
+                telemetry: try? package.loadPrompterTelemetry()
+            )
+            : []
 
         let size = auditFrameSize(for: project, runOCR: runOCR)
         let screenCG = await extractTrackFrame(package: package, project: project, type: .macScreen, sourceUs: sourceUs, maxSize: size)
@@ -60,6 +70,7 @@ public enum FrameAuditRenderer {
             context: ciContext,
             redactions: redactions,
             subtitleText: subtitleText,
+            chapters: chapters,
             disableZoom: disableZoom
         ) else {
             throw VideoExportError.pixelBufferCreationFailed

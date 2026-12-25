@@ -28,6 +28,7 @@ focuscut-cli context --project "$PROJ" --out /tmp/fc-context.json
 focuscut-cli storyboard --project "$PROJ" --from-ms 0 --to-ms 25000 --every-ms 3000 --out /tmp/fc-sb.png
 focuscut-cli frame --project "$PROJ" --source-ms 12500 --zoom-none --ocr --out /tmp/fc-frame.png
 focuscut-cli cut-preview --project "$PROJ" --cut-index 0 --out /tmp/fc-seam.wav
+focuscut-cli scan-pii --project "$PROJ" --every-ms 5000 --style mosaic --out /tmp/fc-pii-plan.json
 
 # 3) 校验口头禅覆盖率与双指纹（可选审阅清单 audit.json）
 python3 -B skills/focuscut/scripts/verify_plan.py \

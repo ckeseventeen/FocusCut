@@ -36,6 +36,8 @@ final class RecorderModel {
     var captureSystemAudio: Bool = false
     var projectNameDraft: String = ""
     var autoTranscribeAfterRecording: Bool = true
+    var workspaceDisplayName: String = ""
+    var quickWorkspaceTargets: [WorkspaceRouting.ProjectRecordingTarget] = []
     private(set) var bypassDiskSoftWarning: Bool = false
 
     // 录前 + 录中实时组合预览与人像预设
@@ -72,6 +74,8 @@ final class RecorderModel {
     var onLivePreviewNeedsRefresh: (() -> Void)?
     var onFloatingHUDNeedsSync: (() -> Void)?
     var onOpenFloatingHUDRequested: (() -> Void)?
+    var onSelectWorkspaceDirectory: ((URL) -> Void)?
+    var onBrowseWorkspaceDirectory: (() -> Void)?
 
     var estimatedBytesPerMinute: Int64 {
         SkeletonPlaceholders.estimatedBytesPerMinute(selectedKinds: Set(selectedSources.map(\.kind)))

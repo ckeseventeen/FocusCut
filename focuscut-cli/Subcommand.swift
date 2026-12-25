@@ -21,6 +21,7 @@ enum Subcommand: String, CaseIterable {
     case storyboard
     case cutPreview = "cut-preview"
     case declareClick = "declare-click"
+    case scanPii = "scan-pii"
 
     var summary: String {
         switch self {
@@ -42,6 +43,7 @@ enum Subcommand: String, CaseIterable {
         case .storyboard: return "导出 1600px 音画审片长图 PNG"
         case .cutPreview: return "导出切点前后接缝试听 WAV"
         case .declareClick: return "向 mouse_events.jsonl 追加申报式点击/打点"
+        case .scanPii: return "采样源画面 OCR 自动扫描邮箱/IP/密钥并生成打码提案"
         }
     }
 
@@ -77,6 +79,8 @@ enum Subcommand: String, CaseIterable {
             return ["project", "cut-index", "out"]
         case .declareClick:
             return ["project", "t-ms", "x", "y", "type", "key-combo"]
+        case .scanPii:
+            return ["project", "from-ms", "to-ms", "every-ms", "style", "out"]
         }
     }
 

@@ -70,6 +70,22 @@ extension AppRuntimeBridge {
             guard let self else { return }
             NSWorkspace.shared.activateFileViewerSelecting([self.workspaceDirectory])
         }
+
+        recorderModel.onSelectWorkspaceDirectory = { [weak self] url in
+            _ = self?.setWorkspaceDirectory(url)
+        }
+
+        recorderModel.onBrowseWorkspaceDirectory = { [weak self] in
+            guard let self, let url = self.llmSettingsModel.onChooseWorkspaceDirectory?() else { return }
+            _ = self.setWorkspaceDirectory(url)
+        }
+
+        syncWorkspaceQuickTargets()
+    }
+
+    func syncWorkspaceQuickTargets() {
+        recorderModel.workspaceDisplayName = WorkspaceRouting.displayLabel(for: workspaceDirectory)
+        recorderModel.quickWorkspaceTargets = WorkspaceRouting.discoverRecordingTargets(near: workspaceDirectory)
     }
 
     static func bindLLMSettingsCallbacks(to model: LLMSettingsModel) {

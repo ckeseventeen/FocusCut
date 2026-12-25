@@ -28,6 +28,7 @@ public enum FrameCanvasRenderer {
         backdropCache: FrameBackdropCache? = nil,
         redactions: [RedactionRegion] = [],
         subtitleText: String? = nil,
+        chapters: [VideoChapter] = [],
         disableZoom: Bool = false
     ) -> CGImage? {
         let width = max(2, Int(outputSize.width.rounded()))
@@ -61,6 +62,7 @@ public enum FrameCanvasRenderer {
             backdropCache: backdropCache,
             redactions: redactions,
             subtitleText: subtitleText,
+            chapters: chapters,
             disableZoom: disableZoom
         )
         return cg.makeImage()
@@ -84,6 +86,7 @@ public enum FrameCanvasRenderer {
         backdropCache: FrameBackdropCache? = nil,
         redactions: [RedactionRegion] = [],
         subtitleText: String? = nil,
+        chapters: [VideoChapter] = [],
         disableZoom: Bool = false
     ) -> Bool {
         CVPixelBufferLockBaseAddress(pixelBuffer, [])
@@ -122,6 +125,7 @@ public enum FrameCanvasRenderer {
             backdropCache: backdropCache,
             redactions: redactions,
             subtitleText: subtitleText,
+            chapters: chapters,
             disableZoom: disableZoom
         )
         return true
@@ -144,6 +148,7 @@ public enum FrameCanvasRenderer {
         backdropCache: FrameBackdropCache?,
         redactions: [RedactionRegion],
         subtitleText: String?,
+        chapters: [VideoChapter],
         disableZoom: Bool
     ) {
         cg.translateBy(x: 0, y: outputSize.height)
@@ -222,7 +227,7 @@ public enum FrameCanvasRenderer {
             FrameCanvasPrimitives.drawSyntheticCodeScreen(in: zoomedRect, cg: cg, isIOS: layout == .iosShowcase)
         }
 
-        if layout == .macWithPip && !redactions.isEmpty {
+        if !redactions.isEmpty {
             FrameCanvasOverlays.drawRedactions(
                 redactions,
                 sourceUs: sourceUs,
@@ -318,6 +323,15 @@ public enum FrameCanvasRenderer {
                 text: subtitleText,
                 canvasSize: outputSize,
                 hasKeystrokePill: hasKeystroke,
+                in: cg
+            )
+        }
+        if project.style.chapterBarEnabled, !chapters.isEmpty {
+            ChapterProgressOverlay.draw(
+                chapters: chapters,
+                sourceUs: sourceUs,
+                timeline: timeline,
+                canvasSize: outputSize,
                 in: cg
             )
         }

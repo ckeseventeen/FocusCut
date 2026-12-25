@@ -8,7 +8,7 @@ import CoreGraphics
 final class AppRuntimeBridge {
 
     private(set) var workspaceDirectory: URL
-    private let persistsWorkspacePreference: Bool
+    let persistsWorkspacePreference: Bool
     let recorderModel: RecorderModel
     let projectListModel: ProjectListModel
     let llmSettingsModel: LLMSettingsModel
@@ -157,8 +157,9 @@ final class AppRuntimeBridge {
             }
         }
         recorderModel.updateAvailableDiskBytes(DiskPreflight.availableBytes(at: candidate))
+        syncWorkspaceQuickTargets()
         refreshProjectList()
-        return .success("工程存储位置已切换至 \(candidate.lastPathComponent)")
+        return .success("工程存储位置已切换至 \(WorkspaceRouting.displayLabel(for: candidate))")
     }
 
     @discardableResult

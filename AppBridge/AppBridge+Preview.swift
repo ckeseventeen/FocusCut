@@ -81,11 +81,17 @@ extension AppRuntimeBridge {
         let baseName = package.root.deletingPathExtension().lastPathComponent
         let suffix = spec == .uhd4k60 ? "_4k" : (spec == .hd1080 ? "_1080p" : "")
         let filename = "\(baseName)\(suffix).\(spec.fileExtension)"
-        if let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first,
-           FileManager.default.isWritableFile(atPath: desktop.path) {
-            return desktop.appendingPathComponent(filename)
-        }
-        return package.derivedDirectory.appendingPathComponent(filename)
+        let storedLastDir: URL? = persistsWorkspacePreference
+            ? UserDefaults.standard.string(forKey: AppConstants.lastExportDirectoryDefaultsKey)
+                .map { URL(fileURLWithPath: $0, isDirectory: true) }
+            : nil
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        let targetDir = WorkspaceRouting.resolveDefaultExportDirectory(
+            for: package.root,
+            lastExportDirectory: storedLastDir,
+            desktopDirectory: desktop
+        )
+        return targetDir.appendingPathComponent(filename)
     }
 
     func chooseExportDestination(for spec: ExportModel.Spec) {
@@ -108,6 +114,10 @@ extension AppRuntimeBridge {
            (try? ExportService.validateOutputURL(url, package: pkg)) == nil {
             exportModel.markFailed(reason: "禁止保存到工程包只读 media/ 目录，请选择其他位置")
             return
+        }
+        if persistsWorkspacePreference {
+            let parentDir = url.deletingLastPathComponent().standardizedFileURL
+            UserDefaults.standard.set(parentDir.path, forKey: AppConstants.lastExportDirectoryDefaultsKey)
         }
         exportModel.updateDestinationURL(url)
     }

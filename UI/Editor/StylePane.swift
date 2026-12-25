@@ -171,6 +171,10 @@ struct StylePane: View {
                     get: { model.style.subtitlesBurnEnabled },
                     set: { value in model.updateStyle { $0.subtitlesBurnEnabled = value } }
                 ))
+                Toggle("顶部章节进度条", isOn: Binding(
+                    get: { model.style.chapterBarEnabled },
+                    set: { value in model.updateStyle { $0.chapterBarEnabled = value } }
+                ))
                 Toggle("光标静止淡出", isOn: Binding(
                     get: { model.style.cursorIdleFadeEnabled },
                     set: { value in model.updateStyle { $0.cursorIdleFadeEnabled = value } }
@@ -234,6 +238,7 @@ struct StylePane: View {
                 screenshotOption("点击波纹", enabled: model.style.clickEffectEnabled)
                 screenshotOption("快捷键角标", enabled: model.style.keystrokeOverlayEnabled)
                 screenshotOption("烧录成片字幕", enabled: model.style.subtitlesBurnEnabled)
+                screenshotOption("顶部章节进度条", enabled: model.style.chapterBarEnabled)
                 screenshotOption("光标静止淡出", enabled: model.style.cursorIdleFadeEnabled)
                 screenshotOption("缩放时人像缩小避让", enabled: model.style.portraitShrinkOnZoom)
             }

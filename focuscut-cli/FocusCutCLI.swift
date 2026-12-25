@@ -67,6 +67,7 @@ struct FocusCutCLI {
             case .storyboard: code = try await Commands.storyboard(options)
             case .cutPreview: code = try Commands.cutPreview(options)
             case .declareClick: code = try Commands.declareClick(options)
+            case .scanPii: code = try await Commands.scanPii(options)
             }
             exit(code)
         } catch let error as CLIError {

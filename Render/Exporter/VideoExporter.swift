@@ -171,8 +171,19 @@ public enum VideoExporter {
         let backdropCache = FrameBackdropCache()
         let smoothedCursor = CursorSmoother.smoothedSamples(from: events)
         let redactions = (try? package.loadRedactions()) ?? []
+        let loadedTranscript = (project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled)
+            ? (try? package.loadTranscript())
+            : nil
         let subtitleCues: [SubtitleCue] = project.style.subtitlesBurnEnabled
-            ? ((try? package.loadTranscript()).map { SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues } ?? [])
+            ? (loadedTranscript.map { SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues } ?? [])
+            : []
+        let chapters: [VideoChapter] = project.style.chapterBarEnabled
+            ? ChapterGenerator.generate(
+                timeline: timeline,
+                transcript: loadedTranscript,
+                script: try? package.loadScript(),
+                telemetry: try? package.loadPrompterTelemetry()
+            )
             : []
         let clock = FrameClock(fps: config.fps)
         let outputSize = CGSize(width: config.width, height: config.height)
@@ -247,7 +258,8 @@ public enum VideoExporter {
                         context: ciContext,
                         backdropCache: backdropCache,
                         redactions: redactions,
-                        subtitleText: activeSubtitle
+                        subtitleText: activeSubtitle,
+                        chapters: chapters
                     ) else {
                         throw VideoExportError.pixelBufferCreationFailed
                     }

@@ -6,6 +6,7 @@ import AppKit
 extension AppRuntimeBridge {
 
     func refreshProjectList() {
+        syncWorkspaceQuickTargets()
         let manager = FileManager.default
         guard let urls = try? manager.contentsOfDirectory(
             at: workspaceDirectory,

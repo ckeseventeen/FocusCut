@@ -46,6 +46,8 @@ extension Subcommand {
             return "用法：focuscut-cli cut-preview --project <工程包目录> --cut-index <0..N> [--out <wav>]"
         case .declareClick:
             return "用法：focuscut-cli declare-click --project <工程包目录> --t-ms <ms> --x <0..1> --y <0..1> [--type left_down|move|left_up|key_down|zoom_bookmark] [--key-combo ⌘K] [--recluster]"
+        case .scanPii:
+            return "用法：focuscut-cli scan-pii --project <工程包目录> [--from-ms 0] [--to-ms <ms>] [--every-ms 5000] [--style mosaic|blur|solid] [--out <提案.json>]\n按源画面 OCR 自动扫描邮箱、IPv4、API Key、手机号与 UUID，可选写出可直接交给 plan --validate 的双指纹打码提案。"
         }
     }
 }

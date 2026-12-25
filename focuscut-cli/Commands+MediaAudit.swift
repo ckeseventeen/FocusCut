@@ -77,4 +77,43 @@ extension Commands {
         Output.printStatus("已导出切点接缝试听 WAV：\(path)")
         return 0
     }
+
+    // MARK: - scan-pii
+
+    static func scanPii(_ options: CLIOptions) async throws -> Int32 {
+        let package = try package(from: options)
+        let fromMs = options.optional("from-ms").flatMap(Int64.init) ?? 0
+        let toMs = options.optional("to-ms").flatMap(Int64.init)
+        let everyMs = options.optional("every-ms").flatMap(Int64.init) ?? 5_000
+        let rawStyle = options.optional("style") ?? "mosaic"
+        guard let style = RedactionStyle(rawValue: rawStyle) else {
+            Output.printError("不支持的打码样式 '\(rawStyle)'（可选：mosaic / blur / solid）")
+            return 2
+        }
+
+        let report = try await PIIFrameScanner.scan(
+            package: package,
+            fromUs: max(0, fromMs * 1_000),
+            toUs: toMs.map { max(0, $0 * 1_000) },
+            everyUs: max(500_000, everyMs * 1_000),
+            style: style
+        )
+
+        if let outPath = options.optional("out") {
+            let outURL = URL(fileURLWithPath: outPath)
+            try ExportService.validateOutputURL(outURL, package: package)
+            if let proposal = report.proposal {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try package.writeAtomically(try encoder.encode(proposal), to: outURL)
+                Output.printStatus("已写出双指纹隐私打码提案：\(outURL.path)（\(report.redactionCount) 处区间）")
+            } else {
+                Output.printStatus("未检出敏感信息，跳过写入提案文件")
+            }
+        }
+
+        try Output.printJSON(report)
+        Output.printStatus("隐私扫描完成：抽检 \(report.scannedFrames) 帧，命中 \(report.detectionCount) 次，合并为 \(report.redactionCount) 处打码区间")
+        return 0
+    }
 }

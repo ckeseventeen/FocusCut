@@ -83,6 +83,14 @@ actor PreviewRenderWorker {
                 cues: SubtitleGenerator.generate(transcript: request.transcript, timeline: request.timeline).cues
             )?.text
             : nil
+        let chapters: [VideoChapter] = request.project.style.chapterBarEnabled
+            ? ChapterGenerator.generate(
+                timeline: request.timeline,
+                transcript: request.transcript,
+                script: try? request.package.loadScript(),
+                telemetry: try? request.package.loadPrompterTelemetry()
+            )
+            : []
 
         return FrameCanvasRenderer.renderFrame(
             sourceUs: request.sourceUs,
@@ -99,7 +107,8 @@ actor PreviewRenderWorker {
             context: ciContext,
             backdropCache: backdropCache,
             redactions: redactions,
-            subtitleText: subtitleText
+            subtitleText: subtitleText,
+            chapters: chapters
         )
     }
 
