@@ -94,29 +94,40 @@ focuscut-cli export --project "$PROJ" --format mp4 --preset 1080p --out /tmp/out
 - **无操作空档检测/裁剪**：`focuscut-cli idle --project "$PROJ" --threshold-ms 1500 --keep-ms 400 [--apply]`
 - **导出 SRT**：`focuscut-cli export --project "$PROJ" --format srt --out /tmp/out.srt`
 
-## 3. 自动演示录屏：无边框舞台 + 申报式点击
+## 3. 全自动脚本演示录屏 + 可选数字人小窗 + 一键剪辑
 
-为了避免 Agent 浏览器自带的控制条/红框/气泡污染成片，网页演示优先用自带的极简无边框 `WKWebView` 舞台窗口（macOS 上用 `swiftc` 编译）：
+支持两种模式：**桌面通用模式 (`desktop`)**（操控任意 macOS 应用，支持 Vision OCR 按文字定位按钮 + 贝塞尔平滑移鼠 + 左上角急停保护）和 **无边框网页舞台模式 (`web_stage`)**（纯净 WebKit 窗口，无地址栏/隐私泄露）。
+
+```sh
+# 1) 离线校验脚本（不触碰键鼠）
+focuscut-cli auto-demo --script skills/focuscut/scripts/demo_example.json --dry-run
+
+# 2) 一键全自动：预合成旁白 → 60fps 录屏 → 精确卡点 → 自动缩放/去空档/章节条/字幕 → 导出 MP4
+focuscut-cli auto-demo \
+  --script demo.json \
+  --out /tmp/demo.focuscut \
+  --tts-cmd "python3 skills/focuscut/scripts/tts_gemini.py --text {text} --voice {voice} --language {language} --out {output}" \
+  --export-mp4 /tmp/demo_1080p.mp4 \
+  --export-srt /tmp/demo.srt
+
+# 3) 可选挂载数字人小窗（直接挂本地视频，或用 --avatar-cmd 把配音 WAV 自动生成对口型 MP4 后挂入 camera 轨）
+focuscut-cli auto-demo --script demo.json --out /tmp/demo.focuscut --avatar /path/to/avatar.mp4
+focuscut-cli auto-demo --script demo.json --out /tmp/demo.focuscut --avatar-cmd "your-avatar-tool --audio {audio} --out {output}"
+
+# 4) 供 AI Computer Use 实时接管的平滑桌面操控与数字人挂轨原语
+focuscut-cli demo-session --action locate-ocr --ocr "导出成片"
+focuscut-cli demo-session --action move-click --ocr "新建录制"
+focuscut-cli demo-session --action type --text "FocusCut Demo"
+focuscut-cli demo-session --action hotkey --keys cmd+k
+focuscut-cli demo-session --action attach-avatar --project "$PROJ" --avatar /path/to/avatar.mp4 --shape circle --corner bottom_right
+```
+
+无边框 Web 舞台也可单独手动调试（`/open`、`/click`、`/type`、`/scroll`、`/eval`、`/quit`）：
 
 ```sh
 swiftc -O skills/focuscut/scripts/record_stage.swift -o /tmp/focuscut-stage
-/tmp/focuscut-stage --url https://example.com
+/tmp/focuscut-stage --url https://example.com --width 1280 --height 720
 ```
-
-启动后脚本会打印 `STAGE_READY {"port":<PORT>}`，并监听 `127.0.0.1:<PORT>`：
-- `POST /open {"url": "..."}` 跳转页面
-- `POST /click {"selector": "#btn"}` 读取元素中心归一化坐标并点击（返回 `{u, v}`）
-- `POST /scroll {"y": 400}` 滚动页面
-- `POST /eval {"js": "..."}` 执行页面 JS
-- `POST /quit {}` 退出舞台
-
-录制时每次点击把返回的 `{u, v}` 和相对录制起点的毫秒时间同步写入事件轨，并自动重算缩放：
-
-```sh
-focuscut-cli declare-click --project "$PROJ" --t-ms 4200 --x 0.62 --y 0.44 --type left_down --recluster
-```
-
-录完再执行 `focuscut-cli idle --project "$PROJ" --apply` 自动剪掉等待空档。
 
 ## 4. 外部写实数字人 + 配音合轨工作流
 

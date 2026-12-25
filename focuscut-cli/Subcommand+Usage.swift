@@ -48,6 +48,10 @@ extension Subcommand {
             return "用法：focuscut-cli declare-click --project <工程包目录> --t-ms <ms> --x <0..1> --y <0..1> [--type left_down|move|left_up|key_down|zoom_bookmark] [--key-combo ⌘K] [--recluster]"
         case .scanPii:
             return "用法：focuscut-cli scan-pii --project <工程包目录> [--from-ms 0] [--to-ms <ms>] [--every-ms 5000] [--style mosaic|blur|solid] [--out <提案.json>]\n按源画面 OCR 自动扫描邮箱、IPv4、API Key、手机号与 UUID，可选写出可直接交给 plan --validate 的双指纹打码提案。"
+        case .autoDemo:
+            return "用法：focuscut-cli auto-demo --script <demo.json> [--out <工程.focuscut>] [--avatar <数字人.mp4> | --avatar-cmd <命令模板>] [--voice <音色>] [--tts-cmd <TTS命令模板>] [--export-mp4 <成片.mp4>] [--export-srt <字幕.srt>] [--dry-run]\n按声明式脚本自动完成分步配音合成、60fps 演示录屏、可选数字人小窗合轨与自动剪辑。"
+        case .demoSession:
+            return "用法：focuscut-cli demo-session --action locate-ocr|move-click|type|hotkey|scroll|attach-avatar [选项]\n供 AI Computer Use 实时调用的平滑桌面操控原语，及为已有工程挂载数字人小窗。"
         }
     }
 }

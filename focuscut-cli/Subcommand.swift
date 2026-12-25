@@ -22,6 +22,8 @@ enum Subcommand: String, CaseIterable {
     case cutPreview = "cut-preview"
     case declareClick = "declare-click"
     case scanPii = "scan-pii"
+    case autoDemo = "auto-demo"
+    case demoSession = "demo-session"
 
     var summary: String {
         switch self {
@@ -44,6 +46,8 @@ enum Subcommand: String, CaseIterable {
         case .cutPreview: return "导出切点前后接缝试听 WAV"
         case .declareClick: return "向 mouse_events.jsonl 追加申报式点击/打点"
         case .scanPii: return "采样源画面 OCR 自动扫描邮箱/IP/密钥并生成打码提案"
+        case .autoDemo: return "按操作脚本自动操控电脑/网页舞台录屏、配音、挂数字人小窗并剪辑"
+        case .demoSession: return "供 AI Computer Use 实时调用的平滑桌面操控与数字人挂轨原语"
         }
     }
 
@@ -81,6 +85,10 @@ enum Subcommand: String, CaseIterable {
             return ["project", "t-ms", "x", "y", "type", "key-combo"]
         case .scanPii:
             return ["project", "from-ms", "to-ms", "every-ms", "style", "out"]
+        case .autoDemo:
+            return ["script", "out", "avatar", "avatar-cmd", "voice", "tts-cmd", "stage-script", "export-mp4", "export-srt"]
+        case .demoSession:
+            return ["action", "project", "ocr", "x", "y", "text", "keys", "delta-y", "avatar", "avatar-cmd", "shape", "corner"]
         }
     }
 
@@ -94,6 +102,7 @@ enum Subcommand: String, CaseIterable {
         case .idle: return ["apply"]
         case .frame: return ["zoom-none", "ocr"]
         case .declareClick: return ["recluster"]
+        case .autoDemo: return ["dry-run"]
         default: return []
         }
     }

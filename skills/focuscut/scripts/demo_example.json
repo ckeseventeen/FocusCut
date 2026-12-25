@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "title": "FocusCut AI 自动演示示例",
+  "mode": "web_stage",
+  "preset": "1080p",
+  "fps": 60,
+  "stageWidth": 1280,
+  "stageHeight": 720,
+  "initialURL": "https://example.com",
+  "captureSystemAudio": false,
+  "countdownSeconds": 0,
+  "voiceover": {
+    "provider": "macos_say",
+    "voice": "Tingting",
+    "rate": 195,
+    "language": "zh-CN"
+  },
+  "avatar": {
+    "enabled": false,
+    "mode": "video_file",
+    "videoPath": "",
+    "commandTemplate": "",
+    "portraitMode": "blur_background",
+    "portraitShape": "circle",
+    "portraitCorner": "bottom_right",
+    "portraitScale": 0.26,
+    "portraitMirrored": false
+  },
+  "postProcess": {
+    "autoZoom": true,
+    "trimIdleGaps": true,
+    "burnSubtitles": true,
+    "chapterBar": true,
+    "cursorEnabled": true,
+    "clickEffectEnabled": true,
+    "keystrokeOverlayEnabled": true,
+    "portraitShrinkOnZoom": true
+  },
+  "steps": [
+    {
+      "chapter": "1. 开场亮相",
+      "action": "wait",
+      "waitMs": 900,
+      "narrate": "今天我来演示如何用一条脚本让 AI 自动完成演示录屏和剪辑。",
+      "pauseAfterMs": 300
+    },
+    {
+      "chapter": "2. 自动交互",
+      "action": "web_click",
+      "target": { "selector": "a" },
+      "zoom": true,
+      "narrate": "舞台会自动平滑移动光标并精准点击目标按钮，后期自动放大聚焦。",
+      "pauseAfterMs": 400
+    },
+    {
+      "chapter": "3. 自动出片",
+      "action": "web_scroll",
+      "deltaY": 320,
+      "narrate": "录完后自动合成字幕、顶部章节进度条，并可选挂载数字人小窗，一键导出成片。",
+      "pauseAfterMs": 400
+    }
+  ]
+}

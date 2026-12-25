@@ -120,6 +120,36 @@ final class StageHost: NSObject {
                 else if let dict = res as? [String: Any] { reply(["ok": true, "u": dict["u"] ?? 0.5, "v": dict["v"] ?? 0.5]) }
                 else { reply(["ok": false, "error": "selector_not_found"]) }
             }
+        case "/type":
+            guard let selector = body["selector"] as? String,
+                  let text = body["text"] as? String else {
+                reply(["ok": false, "error": "missing_selector_or_text"])
+                return
+            }
+            let escSel = (try? JSONSerialization.data(withJSONObject: selector)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+            let escText = (try? JSONSerialization.data(withJSONObject: text)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+            let js = """
+            (() => {
+              const el = document.querySelector(\(escSel));
+              if (!el) return null;
+              el.scrollIntoView({block: 'center', inline: 'center'});
+              el.focus();
+              if ('value' in el) {
+                el.value = \(escText);
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+              } else {
+                el.textContent = \(escText);
+              }
+              const r = el.getBoundingClientRect();
+              return { u: (r.left + r.width / 2) / window.innerWidth, v: (r.top + r.height / 2) / window.innerHeight };
+            })()
+            """
+            webView.evaluateJavaScript(js) { res, err in
+                if let err { reply(["ok": false, "error": err.localizedDescription]) }
+                else if let dict = res as? [String: Any] { reply(["ok": true, "u": dict["u"] ?? 0.5, "v": dict["v"] ?? 0.5]) }
+                else { reply(["ok": false, "error": "selector_not_found"]) }
+            }
         case "/scroll":
             let y = (body["y"] as? NSNumber)?.doubleValue ?? 0
             webView.evaluateJavaScript("window.scrollTo({top:\(y),behavior:'smooth'})") { _, err in
@@ -168,12 +198,20 @@ final class StageHost: NSObject {
 
 let args = CommandLine.arguments
 var initialURL = URL(string: "about:blank")!
+var stageW: CGFloat = 1280
+var stageH: CGFloat = 720
 if let idx = args.firstIndex(of: "--url"), args.indices.contains(idx + 1), let parsed = URL(string: args[idx + 1]) {
     initialURL = parsed
+}
+if let idx = args.firstIndex(of: "--width"), args.indices.contains(idx + 1), let w = Double(args[idx + 1]), w >= 320 {
+    stageW = CGFloat(w)
+}
+if let idx = args.firstIndex(of: "--height"), args.indices.contains(idx + 1), let h = Double(args[idx + 1]), h >= 240 {
+    stageH = CGFloat(h)
 }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let host = try StageHost()
+let host = try StageHost(width: stageW, height: stageH)
 host.start(url: initialURL)
 app.run()
