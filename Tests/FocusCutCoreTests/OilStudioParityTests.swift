@@ -246,4 +246,68 @@ struct OilStudioParityTests {
         #expect(style.cursorIdleFadeEnabled == true)
         #expect(style.portraitShrinkOnZoom == true)
     }
+
+    @Test("Whisper Token 合并吸附尾随标点并拼接英文 BPE 子词，且不误伤中文叠词")
+    func whisperTokenMergerAndChineseReduplicationProtection() {
+        let rawTokens = [
+            WhisperRawToken(text: ",", fromMs: 100, toMs: 120),
+            WhisperRawToken(text: "Hello", fromMs: 500, toMs: 800),
+            WhisperRawToken(text: ",", fromMs: 800, toMs: 850),
+            WhisperRawToken(text: " world", fromMs: 900, toMs: 1200),
+            WhisperRawToken(text: "A", fromMs: 1300, toMs: 1400),
+            WhisperRawToken(text: "2", fromMs: 1400, toMs: 1550),
+            WhisperRawToken(text: "陆", fromMs: 1600, toMs: 1700),
+            WhisperRawToken(text: "陆", fromMs: 1750, toMs: 1850),
+            WhisperRawToken(text: "续", fromMs: 1860, toMs: 1960),
+            WhisperRawToken(text: "续", fromMs: 1980, toMs: 2100),
+            WhisperRawToken(text: "D", fromMs: 2200, toMs: 2280),
+            WhisperRawToken(text: "oc", fromMs: 2280, toMs: 2450),
+            WhisperRawToken(text: "。", fromMs: 2450, toMs: 2500)
+        ]
+        let merged = WhisperTokenMerger.mergeTokens(
+            rawTokens,
+            startOffsetUs: 0,
+            maxDurationUs: 10_000_000
+        )
+        #expect(merged.map(\.text) == ["Hello,", "world", "A2", "陆", "陆", "续", "续", "Doc。"])
+
+        let transcript = Transcript(language: "zh", model: "ggml-large-v3-turbo-q5_0", words: merged)
+        let fillers = FillerWordDetector.detect(in: transcript)
+        #expect(fillers.isEmpty)
+
+        // 英文单/多字母口吃与中文多字词口吃仍正常检出
+        let stutterWords = [
+            Word(text: "the", startUs: 100_000, endUs: 250_000, confidence: 0.9),
+            Word(text: "the", startUs: 300_000, endUs: 450_000, confidence: 0.9),
+            Word(text: "然后", startUs: 600_000, endUs: 800_000, confidence: 0.9),
+            Word(text: "然后", startUs: 850_000, endUs: 1_050_000, confidence: 0.9)
+        ]
+        let stutterFillers = FillerWordDetector.detect(in: Transcript(language: "zh", model: "test", words: stutterWords))
+        #expect(stutterFillers.contains { $0.wordIndex == 1 && $0.category == .stutterRepeat })
+        #expect(stutterFillers.contains { $0.wordIndex == 3 && $0.category == .stutterRepeat })
+    }
+
+    @Test("章节标题自动剔除句首与句尾游离标点")
+    func chapterTitleTrimsStrayPunctuation() {
+        let timeline = Timeline(segments: [
+            Segment(id: "seg_1", sourceStartUs: 0, sourceEndUs: 20_000_000, status: .keep, layout: .macWithPip)
+        ])
+        let transcript = Transcript(
+            language: "zh",
+            model: "test",
+            words: [
+                Word(text: "，", startUs: 100_000, endUs: 150_000, confidence: 0.9),
+                Word(text: "大家好，", startUs: 200_000, endUs: 600_000, confidence: 0.9),
+                Word(text: "开始演示，", startUs: 650_000, endUs: 1_200_000, confidence: 0.9)
+            ]
+        )
+        let chapters = ChapterGenerator.generate(
+            timeline: timeline,
+            transcript: transcript,
+            script: nil,
+            telemetry: nil
+        )
+        #expect(chapters.count == 1)
+        #expect(chapters[0].title == "大家好，开始演示")
+    }
 }

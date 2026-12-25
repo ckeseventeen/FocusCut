@@ -126,13 +126,16 @@ public struct WhisperCLITranscriber: AudioTranscriber {
         let whisperLanguage = language == "auto"
             ? "auto"
             : (language.split(separator: "-").first.map(String.init) ?? language)
-        let arguments = [
+        var arguments = [
             "-m", modelURL.path,
             "-f", wavURL.path,
             "-l", whisperLanguage,
             "-ojf",
             "-of", outBase.path
         ]
+        if whisperLanguage == "zh" {
+            arguments.append(contentsOf: ["--prompt", "以下是普通话的句子。"])
+        }
 
         let runner = WhisperSubprocessRunner()
         let (exitCode, stderrText) = try await withTaskCancellationHandler {
@@ -149,30 +152,20 @@ public struct WhisperCLITranscriber: AudioTranscriber {
         let decoded = try JSONDecoder().decode(WhisperJSONOutput.self, from: data)
         var words: [Word] = []
 
-        func appendClampedWord(text: String, fromMs: Int64, toMs: Int64, confidence: Double) {
-            guard maxDurationUs > 0 else { return }
-            let rawStart = fromMs * 1_000 + startOffsetUs
-            let rawEnd = max(rawStart + 10_000, toMs * 1_000 + startOffsetUs)
-            guard rawStart < maxDurationUs else { return }
-            let clampedStart = max(0, rawStart)
-            let clampedEnd = min(maxDurationUs, rawEnd)
-            guard clampedStart < clampedEnd else { return }
-            words.append(Word(text: text, startUs: clampedStart, endUs: clampedEnd, confidence: confidence))
-        }
-
         for seg in decoded.transcription ?? [] {
-            let validTokens = (seg.tokens ?? []).filter { tok in
+            let validTokens = (seg.tokens ?? []).compactMap { tok -> WhisperRawToken? in
                 let clean = tok.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                return !clean.isEmpty && !clean.hasPrefix("[") && tok.offsets != nil
+                guard !clean.isEmpty, !clean.hasPrefix("["), let off = tok.offsets else { return nil }
+                return WhisperRawToken(text: tok.text, fromMs: off.from, toMs: off.to)
             }
             let hasBrokenUTF8 = validTokens.contains { $0.text.contains("\u{FFFD}") }
             if !validTokens.isEmpty && !hasBrokenUTF8 {
-                for tok in validTokens {
-                    let clean = tok.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let off = tok.offsets {
-                        appendClampedWord(text: clean, fromMs: off.from, toMs: off.to, confidence: 0.90)
-                    }
-                }
+                words.append(contentsOf: WhisperTokenMerger.mergeTokens(
+                    validTokens,
+                    startOffsetUs: startOffsetUs,
+                    maxDurationUs: maxDurationUs,
+                    confidence: 0.90
+                ))
             } else if let text = seg.text?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !text.isEmpty,
                       let off = seg.offsets {
@@ -184,10 +177,15 @@ public struct WhisperCLITranscriber: AudioTranscriber {
                     audioDurationUs: max(20_000, (off.to - off.from) * 1_000),
                     endUs: off.to * 1_000
                 )
-                let splitWords = DemoTimelineBuilder.buildTranscript(timings: [pieceTiming]).words
-                for w in splitWords {
-                    appendClampedWord(text: w.text, fromMs: w.startUs / 1_000, toMs: w.endUs / 1_000, confidence: 0.88)
+                let fallbackTokens = DemoTimelineBuilder.buildTranscript(timings: [pieceTiming]).words.map {
+                    WhisperRawToken(text: $0.text, fromMs: $0.startUs / 1_000, toMs: $0.endUs / 1_000)
                 }
+                words.append(contentsOf: WhisperTokenMerger.mergeTokens(
+                    fallbackTokens,
+                    startOffsetUs: startOffsetUs,
+                    maxDurationUs: maxDurationUs,
+                    confidence: 0.88
+                ))
             }
         }
 
@@ -244,14 +242,21 @@ private actor WhisperSubprocessRunner {
         arguments: [String],
         onStarted: @escaping @Sendable (Int32) -> Void
     ) async throws -> (Int32, String) {
-        let errPipe = Pipe()
+        let errURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("focuscut_whisper_err_\(UUID().uuidString).log")
+        FileManager.default.createFile(atPath: errURL.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: errURL) }
+        let errHandle = try FileHandle(forWritingTo: errURL)
+        defer { try? errHandle.close() }
+
         let exitCode: Int32 = try await withCheckedThrowingContinuation { cont in
             let proc = Process()
             proc.executableURL = executableURL
             proc.arguments = arguments
-            // 重定向 stdout 到 /dev/null，避免污染 focuscut-cli 的纯 JSON 标准输出。
+            // 重定向 stdin/stdout 到 /dev/null，stderr 写临时文件，避免长录音触发管道缓冲区阻塞。
+            proc.standardInput = FileHandle.nullDevice
             proc.standardOutput = FileHandle.nullDevice
-            proc.standardError = errPipe
+            proc.standardError = errHandle
             proc.terminationHandler = { finishedProc in
                 cont.resume(returning: finishedProc.terminationStatus)
             }
@@ -263,7 +268,7 @@ private actor WhisperSubprocessRunner {
                 cont.resume(throwing: error)
             }
         }
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = (try? Data(contentsOf: errURL)) ?? Data()
         let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return (exitCode, errText)
     }

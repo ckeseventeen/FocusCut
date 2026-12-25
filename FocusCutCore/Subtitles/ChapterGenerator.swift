@@ -162,11 +162,13 @@ public enum ChapterGenerator {
         guard let words = transcript?.words else { return fallback }
         let following = words.filter { $0.startUs >= us && $0.startUs <= us + 6_000_000 }
         guard !following.isEmpty else { return fallback }
+        let edgeTrim = CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: "，,。！？!?；;：:、"))
         let combined = following.prefix(6).map(\.text).joined()
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: edgeTrim)
         guard !combined.isEmpty else { return fallback }
         if combined.count <= 14 { return combined }
-        return String(combined.prefix(14))
+        return String(combined.prefix(14)).trimmingCharacters(in: edgeTrim)
     }
 
     private static func reindexed(_ list: [VideoChapter]) -> [VideoChapter] {

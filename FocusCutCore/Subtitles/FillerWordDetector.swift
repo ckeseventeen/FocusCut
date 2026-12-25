@@ -91,6 +91,9 @@ public enum FillerWordDetector {
     }
 
     /// 判断两个相邻词是否构成无标点分隔的口吃重复。
+    ///
+    /// 单字中文叠词（如「陆陆续续」「七七八八」「问问」「看看」「刚刚」）属于正常汉语构词，
+    /// 不应被误判为口吃重复。
     public static func isStutterRepeat(previous: Word, current: Word) -> Bool {
         let prevTrimmed = previous.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let lastChar = prevTrimmed.last, !sentenceBreakers.contains(lastChar) else {
@@ -105,7 +108,14 @@ public enum FillerWordDetector {
         guard !prevNorm.isEmpty, prevNorm == currNorm else {
             return false
         }
+        if prevNorm.count == 1, let scalar = prevNorm.unicodeScalars.first, isCJKIdeograph(scalar) {
+            return false
+        }
         return true
+    }
+
+    private static func isCJKIdeograph(_ scalar: UnicodeScalar) -> Bool {
+        (0x4E00...0x9FFF).contains(scalar.value) || (0x3400...0x4DBF).contains(scalar.value)
     }
 
     /// 扫描逐字稿中的全部口头禅候选与活动重叠状态。
