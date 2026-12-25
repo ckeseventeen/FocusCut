@@ -44,8 +44,59 @@ public enum PortraitSegmenter {
         context: CIContext
     ) -> CGImage? {
         guard mode != "off", targetSize.width > 4, targetSize.height > 4 else { return nil }
+        let targetPx = CGSize(
+            width: CGFloat(max(4, Int(targetSize.width.rounded()))),
+            height: CGFloat(max(4, Int(targetSize.height.rounded())))
+        )
+        guard let flatImage = composePortrait(
+            cameraImage: cameraImage,
+            blurBackground: mode == "blur_background",
+            mirrored: mirrored,
+            beautyEnabled: beautyEnabled,
+            quality: quality,
+            targetPx: targetPx,
+            context: context
+        ) else {
+            return nil
+        }
+        return clipWithBorder(image: flatImage, size: targetPx, shape: shape)
+    }
 
-        let targetPx = CGSize(width: CGFloat(max(4, Int(targetSize.width.rounded()))), height: CGFloat(max(4, Int(targetSize.height.rounded()))))
+    /// 人像单轨口播全画幅渲染：无画中画白边，按目标比例居中铺满（兼容 16:9 与 3:4 竖版），支持背景虚化、自然磨皮与镜像。
+    public static func renderFullFramePortrait(
+        cameraImage: CGImage,
+        mode: String,
+        mirrored: Bool = false,
+        beautyEnabled: Bool = false,
+        quality: Quality,
+        targetSize: CGSize,
+        context: CIContext
+    ) -> CGImage? {
+        guard targetSize.width > 4, targetSize.height > 4 else { return nil }
+        let targetPx = CGSize(
+            width: CGFloat(max(4, Int(targetSize.width.rounded()))),
+            height: CGFloat(max(4, Int(targetSize.height.rounded())))
+        )
+        return composePortrait(
+            cameraImage: cameraImage,
+            blurBackground: mode == "blur_background",
+            mirrored: mirrored,
+            beautyEnabled: beautyEnabled,
+            quality: quality,
+            targetPx: targetPx,
+            context: context
+        )
+    }
+
+    private static func composePortrait(
+        cameraImage: CGImage,
+        blurBackground: Bool,
+        mirrored: Bool,
+        beautyEnabled: Bool,
+        quality: Quality,
+        targetPx: CGSize,
+        context: CIContext
+    ) -> CGImage? {
         let sourceCI = CIImage(cgImage: cameraImage)
         var prepared = aspectFillCrop(sourceCI, targetSize: targetPx)
         if mirrored {
@@ -58,9 +109,9 @@ public enum PortraitSegmenter {
         }
 
         let composited: CIImage
-        if mode == "blur_background",
+        if blurBackground,
            let maskCI = generatePersonMask(from: prepared, quality: quality, targetExtent: prepared.extent) {
-            let blurRadius = max(12.0, min(targetPx.width, targetPx.height) * 0.08)
+            let blurRadius = max(12.0, min(targetPx.width, targetPx.height) * 0.06)
             let blurred = prepared
                 .clampedToExtent()
                 .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: blurRadius])
@@ -75,10 +126,7 @@ public enum PortraitSegmenter {
             composited = prepared
         }
 
-        guard let flatImage = context.createCGImage(composited, from: prepared.extent) else {
-            return nil
-        }
-        return clipWithBorder(image: flatImage, size: targetPx, shape: shape)
+        return context.createCGImage(composited, from: prepared.extent)
     }
 
     /// 轻量自然磨皮与提亮（纯肤质平滑 + 微量健康气色提亮，不做任何几何瘦脸变形）。

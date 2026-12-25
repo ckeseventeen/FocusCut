@@ -199,4 +199,127 @@ struct PortraitAndSpeechTests {
         #expect(scaled?.width == 320)
         #expect(scaled?.height == 180)
     }
+
+    @Test("人像单轨 + 口播：无录屏轨时摄像头全画幅渲染（支持 16:9 与 3:4 竖版，不回退占位代码屏）")
+    func cameraOnlyFullFramePortraitRendering() throws {
+        // 构造纯橙色测试摄像头帧（640×360），便于精确校验画布中心确实绘制了摄像头像素
+        let camW = 640
+        let camH = 360
+        let camCG: CGImage = try {
+            guard let cg = CGContext(
+                data: nil, width: camW, height: camH, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { throw NSError(domain: "test", code: 1) }
+            cg.setFillColor(CGColor(red: 0.95, green: 0.45, blue: 0.12, alpha: 1))
+            cg.fill(CGRect(x: 0, y: 0, width: camW, height: camH))
+            guard let img = cg.makeImage() else { throw NSError(domain: "test", code: 2) }
+            return img
+        }()
+
+        let project = Project(
+            createdAt: "2026-12-25T00:00:00Z",
+            state: .ready,
+            canvas: Canvas(width: 1920, height: 1080, fps: 30),
+            style: Style(
+                wallpaper: "gradient_midnight",
+                paddingPx: 40,
+                cornerRadiusPx: 20,
+                portraitMode: "original",
+                iosBezelEnabled: false,
+                cursorEnabled: false,
+                portraitMirrored: true,
+                portraitBeautyEnabled: true
+            ),
+            tracks: [
+                Track(id: "t_cam", type: .camera, file: "media/camera.png", startOffsetUs: 0),
+                Track(id: "t_mic", type: .microphone, file: "media/mic.wav", startOffsetUs: 0)
+            ],
+            sourceDurationUs: 2_000_000
+        )
+        let timeline = Timeline(segments: [
+            Segment(id: "seg_1", sourceStartUs: 0, sourceEndUs: 2_000_000, status: .keep, layout: .macWithPip)
+        ])
+        let ctx = CIContext(options: [.useSoftwareRenderer: true])
+
+        for targetSize in [CGSize(width: 640, height: 360), CGSize(width: 360, height: 480)] {
+            let rendered = FrameCanvasRenderer.renderFrame(
+                sourceUs: 500_000,
+                outputSize: targetSize,
+                project: project,
+                timeline: timeline,
+                screenImage: nil,
+                iosImage: nil,
+                cameraImage: camCG,
+                portraitQuality: .preview,
+                context: ctx
+            )
+            #expect(rendered != nil)
+            if let img = rendered {
+                // 抽样画布中心像素，验证主画面是橙色摄像头画面（R > 200, B < 90）而非深色占位屏
+                var rgba = [UInt8](repeating: 0, count: 4)
+                let probe = CGContext(
+                    data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+                probe?.draw(img, in: CGRect(x: -img.width / 2, y: -img.height / 2, width: img.width, height: img.height))
+                #expect(rgba[0] > 190)
+                #expect(rgba[2] < 95)
+            }
+        }
+    }
+
+    @Test("纯口播工程（仅麦克风）：支持导出 MP4（音频卡片+音轨）与剪辑后纯净 WAV，且 media/ 只读不变")
+    func audioOnlyProjectMP4AndWAVExport() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fc-audio-only-\(UUID().uuidString).focuscut", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pkg = ProjectPackage(root: root)
+        for dir in [pkg.mediaDirectory, pkg.dataDirectory, pkg.historyDirectory, pkg.derivedDirectory] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        // 生成 2 秒 48kHz 24-bit 测试口播 WAV
+        let sr = 48_000
+        let totalFrames = sr * 2
+        let samples: [Int32] = (0..<totalFrames).map { i in
+            let v = sin(2.0 * .pi * 440.0 * Double(i) / Double(sr)) * 0.25
+            return Int32(v * Double(1 << 23 - 1))
+        }
+        let wav = PCMWaveFile(sampleRate: sr, channels: 1, bitsPerSample: 24, samples: samples)
+        try wav.encoded().write(to: pkg.mediaDirectory.appendingPathComponent("mic.wav"))
+
+        let project = Project(
+            createdAt: "2026-12-25T00:00:00Z",
+            state: .ready,
+            canvas: Canvas(width: 1280, height: 720, fps: 30),
+            style: Style(wallpaper: "gradient_midnight", paddingPx: 48, cornerRadiusPx: 20, portraitMode: "off", iosBezelEnabled: false),
+            tracks: [Track(id: "t_mic", type: .microphone, file: "media/mic.wav", startOffsetUs: 0)],
+            sourceDurationUs: 2_000_000
+        )
+        try pkg.writeJSON(project, to: pkg.projectJSON)
+
+        let timeline = Timeline(segments: [
+            Segment(id: "seg_1", sourceStartUs: 0, sourceEndUs: 800_000, status: .keep, layout: .macWithPip),
+            Segment(id: "seg_2", sourceStartUs: 800_000, sourceEndUs: 1_400_000, status: .cut, reason: "静音"),
+            Segment(id: "seg_3", sourceStartUs: 1_400_000, sourceEndUs: 2_000_000, status: .keep, layout: .macWithPip)
+        ])
+        try pkg.writeJSON(timeline, to: pkg.timelineJSON)
+        let hashesBefore = try MediaIntegrity.recordChecksums(in: pkg)
+
+        let wavOut = pkg.derivedDirectory.appendingPathComponent("voiceover.wav")
+        let wavReport = try await ExportService.export(package: pkg, preset: .wav, outputURL: wavOut)
+        #expect(wavReport.outputBytes > 44)
+        let exportedWave = try PCMWaveFile(data: Data(contentsOf: wavOut))
+        #expect(abs(exportedWave.durationUs - 1_400_000) <= 50_000)
+
+        let mp4Out = pkg.derivedDirectory.appendingPathComponent("voiceover.mp4")
+        let mp4Report = try await ExportService.export(package: pkg, preset: .mp4_1080p60, outputURL: mp4Out)
+        #expect(mp4Report.outputBytes > 10_000)
+        #expect(mp4Report.frameCount > 0)
+
+        let hashesAfter = try MediaIntegrity.computeChecksums(in: pkg)
+        #expect(hashesBefore == hashesAfter)
+    }
 }

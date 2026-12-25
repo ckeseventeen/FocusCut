@@ -34,7 +34,7 @@ enum Subcommand: String, CaseIterable {
         case .measureCuts: return "测量切点处音频峰值跳变，输出 JSON"
         case .transcribe: return "对 mic.wav 跑转写，写 transcript.json"
         case .roughCut: return "调用 LLM 或离线去静音生成粗剪 EDL"
-        case .export: return "导出成片（mp4 / gif / fcpxml / srt）"
+        case .export: return "导出成片（mp4 / wav / gif / fcpxml / srt）"
         case .makeSample: return "生成合成样本工程包（已知正确答案）"
         case .context: return "导出带双指纹的只读工程上下文 JSON"
         case .plan: return "校验或提交带双指纹护栏的 Agent 剪辑提案"

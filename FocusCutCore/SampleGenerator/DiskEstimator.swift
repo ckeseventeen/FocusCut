@@ -67,7 +67,8 @@ public enum DiskEstimator {
         durationUs: Int64,
         isGIF: Bool = false,
         isFCPXML: Bool = false,
-        isSRT: Bool = false
+        isSRT: Bool = false,
+        isWAV: Bool = false
     ) -> Int64 {
         if isSRT {
             return 8_192
@@ -76,6 +77,9 @@ public enum DiskEstimator {
             return 16_384
         }
         let minutes = max(1, (durationUs + 59_999_999) / 60_000_000)
+        if isWAV {
+            return AppConstants.microphoneBytesPerMinute * minutes
+        }
         if isGIF {
             return AppConstants.exportGifBytesPerMinute * minutes
         }

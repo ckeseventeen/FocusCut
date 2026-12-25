@@ -15,7 +15,7 @@ struct AppStateLogicTests {
 
     // MARK: - RecorderModel 操作逻辑
 
-    @Test("RecorderModel: 选源、空画面源拦截、权限预检、磁盘预检、暂停/恢复/收尾完整状态机")
+    @Test("RecorderModel: 选源、空源拦截、权限预检、磁盘预检、暂停/恢复/收尾完整状态机")
     func recorderFullStateMachine() {
         let model = Fixtures.recorder(allSelected: true)
         #expect(model.canStart)
@@ -25,11 +25,10 @@ struct AppStateLogicTests {
         model.toggle("src_mic_bt")
         #expect(model.sources.first(where: { $0.id == "src_mic_bt" })?.isSelected == false)
 
-        // 取消全部画面源后，禁止开录并给出引导提示
-        model.toggle("src_mac")
-        model.toggle("src_ios")
+        // 取消全部采集源后禁止开录并提示
+        for id in ["src_mac", "src_ios", "src_cam", "src_mic"] { model.toggle(id) }
         #expect(!model.canStart)
-        #expect(model.emptyHint == "至少选择一个画面源")
+        #expect(model.emptyHint == "至少选择一个采集源")
 
         // 重新勾回 Mac 屏幕，配置窗口与排除窗口
         model.toggle("src_mac")

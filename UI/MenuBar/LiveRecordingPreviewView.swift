@@ -20,7 +20,9 @@ struct LiveCompositionPreviewCanvas: View {
 
                 screenLayer(width: screenW, height: screenH, canvas: canvas)
 
-                if model.isCameraSelected && model.previewPortraitMode != PortraitModeOption.off.rawValue {
+                if model.recordingMode == .screen
+                    && model.isCameraSelected
+                    && model.previewPortraitMode != PortraitModeOption.off.rawValue {
                     portraitLayer(in: canvas)
                 }
 
@@ -40,22 +42,48 @@ struct LiveCompositionPreviewCanvas: View {
     private func screenLayer(width: CGFloat, height: CGFloat, canvas: CGSize) -> some View {
         let radius = max(6, canvas.height * 0.03)
         Group {
-            if let screenCG = model.liveScreenPreviewImage {
-                Image(decorative: screenCG, scale: 1.0)
-                    .resizable()
-                    .scaledToFit()
-            } else {
-                MockMacDesktopPreview()
-                    .overlay(alignment: .bottomTrailing) {
-                        Text(model.isMacScreenSelected ? "等待屏幕画面…" : "未选 Mac 屏幕")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.8))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.55))
-                            .clipShape(Capsule())
-                            .padding(8)
+            switch model.recordingMode {
+            case .cameraOnly:
+                if let camCG = model.liveCameraPreviewImage {
+                    Image(decorative: camCG, scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                        .scaleEffect(x: model.previewPortraitMirrored ? -1 : 1, y: 1)
+                } else {
+                    ZStack {
+                        LinearGradient(colors: [Color(hex: 0x1E293B), Color(hex: 0x0F172A)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        VStack(spacing: 8) {
+                            Image(systemName: "person.crop.rectangle.fill").font(.system(size: min(width, height) * 0.18)).foregroundStyle(.white.opacity(0.75))
+                            Text("人像单轨模式 · 等待摄像头画面…").font(.caption).foregroundStyle(.white.opacity(0.72))
+                        }
                     }
+                }
+            case .audioOnly:
+                ZStack {
+                    LinearGradient(colors: [Color(hex: 0x171D2B), Color(hex: 0x0F172A)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    VStack(spacing: 10) {
+                        Image(systemName: "waveform.circle.fill").font(.system(size: min(width, height) * 0.22)).foregroundStyle(tokens.palette.accent)
+                        Text("纯口播模式 · 仅录制麦克风音轨").font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.86))
+                    }
+                }
+            case .screen, .none:
+                if let screenCG = model.liveScreenPreviewImage {
+                    Image(decorative: screenCG, scale: 1.0)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    MockMacDesktopPreview()
+                        .overlay(alignment: .bottomTrailing) {
+                            Text(model.isMacScreenSelected ? "等待屏幕画面…" : "未选采集源")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.8))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.black.opacity(0.55))
+                                .clipShape(Capsule())
+                                .padding(8)
+                        }
+                }
             }
         }
         .frame(width: width, height: height)
@@ -113,7 +141,7 @@ struct LiveCompositionPreviewCanvas: View {
                 Circle()
                     .fill(model.phase.isActiveSession ? Color.red : Color.green)
                     .frame(width: 7, height: 7)
-                Text(model.phase.isActiveSession ? "实时组合录制" : "实时组合预监")
+                Text(model.phase.isActiveSession ? model.recordingMode.activePreviewBadge : model.recordingMode.idlePreviewBadge)
                     .font(.caption2.weight(.semibold))
             }
             .foregroundStyle(.white)
@@ -151,7 +179,9 @@ struct RecorderPortraitQuickControls: View {
     let model: RecorderModel
 
     var body: some View {
-        let portraitDisabled = !model.isCameraSelected || model.previewPortraitMode == PortraitModeOption.off.rawValue
+        let pipControlsDisabled = !model.isCameraSelected
+            || model.recordingMode == .cameraOnly
+            || model.previewPortraitMode == PortraitModeOption.off.rawValue
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
@@ -216,7 +246,7 @@ struct RecorderPortraitQuickControls: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .disabled(portraitDisabled)
+                    .disabled(pipControlsDisabled)
                 }
             }
 
@@ -227,7 +257,7 @@ struct RecorderPortraitQuickControls: View {
                     Text("人像位置").font(.caption).foregroundStyle(.secondary)
                     PortraitPositionMatrix(
                         selection: model.previewPortraitCorner,
-                        isDisabled: portraitDisabled,
+                        isDisabled: pipControlsDisabled,
                         onSelect: { model.previewPortraitCorner = $0 }
                     )
                 }
@@ -243,7 +273,7 @@ struct RecorderPortraitQuickControls: View {
                     }
                     PortraitSizePresetRow(
                         currentScale: model.previewPortraitScale,
-                        isDisabled: portraitDisabled,
+                        isDisabled: pipControlsDisabled,
                         onSelect: { model.previewPortraitScale = $0 }
                     )
                     Slider(
@@ -251,7 +281,7 @@ struct RecorderPortraitQuickControls: View {
                         in: AppConstants.portraitMinScale...AppConstants.portraitMaxScale,
                         step: 0.02
                     )
-                    .disabled(portraitDisabled)
+                    .disabled(pipControlsDisabled)
                     .accessibilityLabel("人像大小")
                 }
             }

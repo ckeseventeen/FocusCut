@@ -95,6 +95,8 @@ struct PreviewCanvas: View {
                         cornerFraction: cornerFraction,
                         isCutAtPlayhead: model.timeline.segments.first(where: { $0.range.contains(model.playheadUs) })?.status == .cut
                     )
+                } else if isCameraOnlyProject {
+                    cameraOnlyStage(in: canvas)
                 } else if model.currentLayout == .iosShowcase {
                     iosStage(in: canvas)
                 } else {
@@ -337,6 +339,20 @@ struct PreviewCanvas: View {
             .scaleEffect(zoom.scale, anchor: UnitPoint(x: zoom.target.x, y: zoom.target.y))
     }
 
+    private func cameraOnlyStage(in canvas: CGSize) -> some View {
+        let inset = canvas.height * paddingFraction
+        let corner = canvas.height * cornerFraction
+        return ZStack {
+            LinearGradient(colors: [Color(hex: 0x1E293B), Color(hex: 0x0F172A)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Image(systemName: "person.crop.rectangle.fill")
+                .font(.system(size: max(24, canvas.height * 0.16)))
+                .foregroundStyle(Color.white.opacity(0.72))
+        }
+        .frame(width: max(0, canvas.width - inset * 2), height: max(0, canvas.height - inset * 2))
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .shadow(color: Color.black.opacity(0.45), radius: 14, y: 6)
+    }
+
     // MARK: - 派生状态
 
     private var isAudioOnlyProject: Bool {
@@ -345,15 +361,24 @@ struct PreviewCanvas: View {
         }
     }
 
+    private var isCameraOnlyProject: Bool {
+        !model.project.tracks.contains { $0.type == .macScreen || $0.type == .iosScreen }
+            && model.project.tracks.contains { $0.type == .camera }
+    }
+
     private var showsPortrait: Bool {
-        model.currentLayout == .macWithPip && model.style.portraitMode != PortraitModeOption.off.rawValue
+        !isCameraOnlyProject && !isAudioOnlyProject
+            && model.currentLayout == .macWithPip
+            && model.style.portraitMode != PortraitModeOption.off.rawValue
     }
 
     private var showsBezel: Bool {
-        model.currentLayout == .iosShowcase && model.style.iosBezelEnabled
+        !isCameraOnlyProject && model.currentLayout == .iosShowcase && model.style.iosBezelEnabled
     }
 
     private var layoutIcon: String {
+        if isAudioOnlyProject { return "waveform" }
+        if isCameraOnlyProject { return "person.crop.rectangle" }
         switch model.currentLayout {
         case .macWithPip: return "macbook"
         case .iosShowcase: return "iphone"
@@ -362,6 +387,8 @@ struct PreviewCanvas: View {
     }
 
     private var layoutTitle: String {
+        if isAudioOnlyProject { return "纯口播" }
+        if isCameraOnlyProject { return "人像口播" }
         switch model.currentLayout {
         case .macWithPip: return "Mac + 画中画"
         case .iosShowcase: return "iOS 套壳"

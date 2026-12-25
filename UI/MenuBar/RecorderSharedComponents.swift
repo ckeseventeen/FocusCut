@@ -43,7 +43,7 @@ enum RecorderPresentation {
 
     static func blockedMessage(_ reason: RecorderModel.BlockReason, model: RecorderModel) -> String {
         switch reason {
-        case .noSourceSelected: return "至少选择一个画面源才能开始录制"
+        case .noSourceSelected: return "至少选择一个采集源才能开始录制"
         case .permissionDenied(let kind): return "\(kind.deniedHint)。\(kind.alternative)"
         case .diskInsufficient(let required, let available):
             return "按 \(model.preflightDurationMinutes) 分钟预估需 \(Timecode.bytes(required))，当前可用 \(Timecode.bytes(available))"
@@ -285,6 +285,50 @@ struct ConsoleToggleRow: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+        }
+    }
+}
+
+/// 独立「录制控制台」一键场景切换（录屏 / 人像口播 / 纯口播）。
+struct RecorderQuickModePicker: View {
+
+    @Environment(\.designTokens) private var tokens
+    let model: RecorderModel
+
+    private let presets: [RecordingMode] = [.screen, .cameraOnly, .audioOnly]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(presets, id: \.rawValue) { preset in
+                let isCurrent = model.recordingMode == preset
+                let available = model.canSelectMode(preset)
+                Button {
+                    model.applyRecordingMode(preset)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: preset.systemImage)
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(preset.shortTitle)
+                            .font(.caption.weight(isCurrent ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 6)
+                    .foregroundStyle(isCurrent ? Color.white : (available ? Color.primary : Color.secondary))
+                    .background(
+                        isCurrent ? tokens.palette.accent : tokens.palette.controlBackground,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(isCurrent ? tokens.palette.accent : tokens.palette.border, lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!available || model.phase.isActiveSession)
+                .opacity(available ? 1 : 0.45)
+            }
         }
     }
 }

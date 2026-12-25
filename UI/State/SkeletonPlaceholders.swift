@@ -34,6 +34,8 @@ enum SkeletonPlaceholders {
             return DiskEstimator.estimatedExportBytes(width: 3840, durationUs: durationUs)
         case .vertical3x4:
             return DiskEstimator.estimatedExportBytes(width: 1440, durationUs: durationUs)
+        case .wav:
+            return DiskEstimator.estimatedExportBytes(width: 1920, durationUs: durationUs, isWAV: true)
         case .gif:
             return DiskEstimator.estimatedExportBytes(width: 960, durationUs: durationUs, isGIF: true)
         case .fcpxml:

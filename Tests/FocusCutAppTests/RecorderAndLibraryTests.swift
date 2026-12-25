@@ -216,4 +216,38 @@ struct RecorderAndLibraryTests {
         #expect(noCamStyle.iosBezelEnabled == true)
         #expect(noCamStyle.cursorEnabled == false)
     }
+
+    @Test("RecorderModel: 一键切换录屏 / 人像单轨口播 / 纯口播模式及无屏样式防误叠光标")
+    func recorderModePresetsAndNonScreenStyle() {
+        let model = Fixtures.recorder(allSelected: true)
+        #expect(model.recordingMode == .screen)
+
+        model.applyRecordingMode(.cameraOnly)
+        #expect(model.recordingMode == .cameraOnly)
+        #expect(model.canStart)
+        #expect(!model.isMacScreenSelected && !model.isIOSScreenSelected)
+        #expect(model.isCameraSelected && model.isMicrophoneSelected)
+
+        // 人像单轨模式下即使先前把人像设成 off，也自动兜底为原始画面（circle）并关闭光标/按键叠层
+        model.previewPortraitMode = PortraitModeOption.off.rawValue
+        let camStyle = model.buildInitialStyle(
+            includeScreen: false,
+            includeCamera: true,
+            includeIOS: false,
+            hideSystemCursor: true,
+            recordKeystrokes: true
+        )
+        #expect(camStyle.portraitMode == PortraitModeOption.circle.rawValue)
+        #expect(!camStyle.cursorEnabled && !camStyle.clickEffectEnabled && !camStyle.keystrokeOverlayEnabled)
+
+        model.applyRecordingMode(.audioOnly)
+        #expect(model.recordingMode == .audioOnly)
+        #expect(model.canStart)
+        #expect(!model.isCameraSelected && model.isMicrophoneSelected)
+
+        let exportModel = ExportModel(timelineDurationUs: 60_000_000)
+        exportModel.spec = .wav
+        #expect(exportModel.supportsAudioLoudness)
+        #expect(exportModel.estimatedBytes > 0)
+    }
 }

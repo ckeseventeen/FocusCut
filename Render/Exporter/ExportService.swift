@@ -8,6 +8,7 @@ public enum ExportFormatPreset: String, CaseIterable, Codable, Sendable {
     case mp4_1080p60
     case mp4_4k60
     case mp4_3x4
+    case wav
     case gif
     case fcpxml
     case srt
@@ -15,6 +16,7 @@ public enum ExportFormatPreset: String, CaseIterable, Codable, Sendable {
     public var defaultFileExtension: String {
         switch self {
         case .mp4_1080p60, .mp4_4k60, .mp4_3x4: return "mp4"
+        case .wav: return "wav"
         case .gif: return "gif"
         case .fcpxml: return "fcpxml"
         case .srt: return "srt"
@@ -119,6 +121,18 @@ public enum ExportService {
                 normalizeLoudness: normalizeLoudness,
                 onProgress: onProgress
             )
+        case .wav:
+            guard let processedWave = try await ExportAudioMixer.prepareProcessedAudio(
+                package: package,
+                project: project,
+                timeline: timeline,
+                normalizeLoudness: normalizeLoudness
+            ), processedWave.frameCount > 0 else {
+                throw VideoExportError.audioDecodingFailed("工程没有可导出的有效音频轨")
+            }
+            try package.writeAtomically(processedWave.encoded(), to: destination)
+            framesRendered = 0
+            onProgress?(timeline.timelineDurationUs, timeline.timelineDurationUs, 0)
         case .gif:
             framesRendered = try await GIFExporter.exportGIF(
                 package: package,

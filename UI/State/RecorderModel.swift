@@ -92,13 +92,21 @@ final class RecorderModel {
     }
 
     var selectedSources: [Source] { sources.filter(\.isSelected) }
+    var selectedScreenSources: [Source] { selectedSources.filter { $0.kind.isScreenSource } }
     var selectedPictureSources: [Source] { selectedSources.filter { $0.kind.isPictureSource } }
-    var canStart: Bool { phase == .idle && !selectedPictureSources.isEmpty }
+    var canStart: Bool { phase == .idle && !selectedSources.isEmpty }
     var canBypassDiskWarning: Bool { availableDiskBytes >= AppConstants.minimumRecordingDiskBytes }
 
+    var recordingMode: RecordingMode {
+        if !selectedScreenSources.isEmpty { return .screen }
+        if isCameraSelected { return .cameraOnly }
+        if selectedSources.contains(where: { $0.kind == .microphone }) { return .audioOnly }
+        return .none
+    }
+
     var emptyHint: String? {
-        guard phase == .idle, selectedPictureSources.isEmpty else { return nil }
-        return "至少选择一个画面源"
+        guard phase == .idle, selectedSources.isEmpty else { return nil }
+        return "至少选择一个采集源"
     }
 
     var requiredDiskBytes: Int64 {
@@ -177,10 +185,45 @@ final class RecorderModel {
         onLivePreviewNeedsRefresh?()
     }
 
+    /// 一键切换常用录制预设（录屏 / 人像单轨+口播 / 纯口播）。
+    func applyRecordingMode(_ mode: RecordingMode) {
+        guard phase == .idle else { return }
+        var newlyEnabledPermissions = Set<PermissionKind>()
+        for idx in sources.indices {
+            let kind = sources[idx].kind
+            guard sources[idx].isSelectable else {
+                sources[idx].isSelected = false
+                continue
+            }
+            let nextSelected: Bool
+            switch mode {
+            case .screen:
+                switch kind {
+                case .macScreen, .microphone: nextSelected = true
+                case .iosScreen, .camera: nextSelected = sources[idx].isSelected
+                }
+            case .cameraOnly:
+                nextSelected = (kind == .camera || kind == .microphone)
+            case .audioOnly:
+                nextSelected = (kind == .microphone)
+            case .none:
+                nextSelected = false
+            }
+            if nextSelected && !sources[idx].isSelected {
+                newlyEnabledPermissions.insert(kind.requiredPermission)
+            }
+            sources[idx].isSelected = nextSelected
+        }
+        for perm in newlyEnabledPermissions where permissions.status(of: perm) == .notDetermined {
+            onRequestPermission?(perm)
+        }
+        onLivePreviewNeedsRefresh?()
+    }
+
     func start() {
         guard phase == .idle else { return }
         phase = .preflight
-        guard !selectedPictureSources.isEmpty else {
+        guard !selectedSources.isEmpty else {
             bypassDiskSoftWarning = false
             phase = .blocked(.noSourceSelected)
             return

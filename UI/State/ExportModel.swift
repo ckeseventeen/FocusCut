@@ -9,6 +9,7 @@ final class ExportModel {
         case hd1080
         case uhd4k60
         case vertical3x4
+        case wav
         case gif
         case fcpxml
         case srt
@@ -20,6 +21,7 @@ final class ExportModel {
             case .hd1080: return "1080p 60fps"
             case .uhd4k60: return "4K 60fps"
             case .vertical3x4: return "3:4 竖版"
+            case .wav: return "纯净音频 WAV"
             case .gif: return "GIF 动图"
             case .fcpxml: return "FCPXML"
             case .srt: return "SRT 字幕"
@@ -31,6 +33,7 @@ final class ExportModel {
             case .hd1080: return "1920 × 1080 · 60fps · H.264"
             case .uhd4k60: return "3840 × 2160 · 60fps · HEVC"
             case .vertical3x4: return "1080 × 1440 · 小红书 / 抖音"
+            case .wav: return "48kHz 24-bit · 纯口播 / 数字人配音"
             case .gif: return "960px · 15fps · 循环"
             case .fcpxml: return "FCP / DaVinci 时间线"
             case .srt: return "成片时间轴 · 标准 .srt"
@@ -40,6 +43,7 @@ final class ExportModel {
         var fileExtension: String {
             switch self {
             case .hd1080, .uhd4k60, .vertical3x4: return "mp4"
+            case .wav: return "wav"
             case .gif: return "gif"
             case .fcpxml: return "fcpxml"
             case .srt: return "srt"
@@ -83,7 +87,7 @@ final class ExportModel {
     }
 
     var supportsAudioLoudness: Bool {
-        spec == .hd1080 || spec == .uhd4k60 || spec == .vertical3x4
+        spec == .hd1080 || spec == .uhd4k60 || spec == .vertical3x4 || spec == .wav
     }
 
     var estimatedBytes: Int64 {

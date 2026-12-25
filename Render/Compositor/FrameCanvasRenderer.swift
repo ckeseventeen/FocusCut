@@ -176,9 +176,25 @@ public enum FrameCanvasRenderer {
             height: max(4, outputSize.height - padding * 2)
         )
 
+        let hasScreenTrack = project.tracks.contains { $0.type == .macScreen || $0.type == .iosScreen }
+        let cameraTrack = project.tracks.first { $0.type == .camera }
+        let isCameraOnly = !hasScreenTrack && cameraTrack != nil
+        let isRealVideoCamera = cameraTrack.map { MediaTrackImageLoader.isVideoTrack($0) } ?? false
+        let usableCameraImage: CGImage? = {
+            guard let cameraTrack, let cameraImage else { return nil }
+            let isInWarmupWindow = sourceUs < cameraTrack.startOffsetUs + 500_000
+            if isRealVideoCamera && isInWarmupWindow && FrameCanvasLayout.isEffectivelyBlackFrame(cameraImage) {
+                return nil
+            }
+            return cameraImage
+        }()
+
         let primaryImage: CGImage?
         let contentRect: CGRect
-        if layout == .iosShowcase {
+        if isCameraOnly {
+            primaryImage = nil
+            contentRect = rawContentRect
+        } else if layout == .iosShowcase {
             primaryImage = iosImage ?? screenImage
             let iosAspect = primaryImage.map { CGFloat($0.width) / CGFloat(max(1, $0.height)) } ?? (9.0 / 19.5)
             let h = rawContentRect.height
@@ -221,10 +237,24 @@ public enum FrameCanvasRenderer {
         cg.clip()
 
         let zoomedRect = FrameCanvasLayout.applyZoom(zoom, to: contentRect)
-        let hasVisualTrack = project.tracks.contains {
-            $0.type == .macScreen || $0.type == .iosScreen || $0.type == .camera
-        }
-        if let primaryImage {
+        let hasVisualTrack = hasScreenTrack || cameraTrack != nil
+        if isCameraOnly {
+            if let usableCameraImage,
+               let portraitCG = PortraitSegmenter.renderFullFramePortrait(
+                cameraImage: usableCameraImage,
+                mode: project.style.portraitMode,
+                mirrored: project.style.portraitMirrored,
+                beautyEnabled: project.style.portraitBeautyEnabled,
+                quality: portraitQuality,
+                targetSize: zoomedRect.size,
+                context: context
+               ) {
+                FrameCanvasPrimitives.drawCGImageFlipped(portraitCG, in: zoomedRect, cg: cg)
+            } else {
+                cg.setFillColor(CGColor(red: 0.09, green: 0.11, blue: 0.16, alpha: 1))
+                cg.fill(zoomedRect)
+            }
+        } else if let primaryImage {
             FrameCanvasPrimitives.drawCGImageFlipped(primaryImage, in: zoomedRect, cg: cg)
         } else if !hasVisualTrack {
             FrameCanvasPrimitives.drawAudioOnlyCard(in: zoomedRect, sourceUs: sourceUs, cg: cg)
@@ -259,7 +289,7 @@ public enum FrameCanvasRenderer {
             precomputedSamples: smoothedCursorSamples,
             idleFadeEnabled: project.style.cursorIdleFadeEnabled
         )
-        if project.style.cursorEnabled, layout == .macWithPip, let cursorState {
+        if hasScreenTrack, project.style.cursorEnabled, layout == .macWithPip, let cursorState {
             let cx = zoomedRect.minX + CGFloat(cursorState.x) * zoomedRect.width
             let cy = zoomedRect.minY + CGFloat(cursorState.y) * zoomedRect.height
             if project.style.clickEffectEnabled, let progress = cursorState.clickRippleProgress {
@@ -283,18 +313,8 @@ public enum FrameCanvasRenderer {
             FrameCanvasPrimitives.drawIOSBezel(around: contentRect, cornerRadius: cornerRadius, in: cg)
         }
 
-        if layout == .macWithPip && project.style.portraitMode != "off",
-           let cameraTrack = project.tracks.first(where: { $0.type == .camera }) {
-            let isRealVideoCamera = MediaTrackImageLoader.isVideoTrack(cameraTrack)
-            let isInWarmupWindow = sourceUs < cameraTrack.startOffsetUs + 500_000
-            let usableCameraImage: CGImage?
-            if let cameraImage,
-               !(isRealVideoCamera && isInWarmupWindow && FrameCanvasLayout.isEffectivelyBlackFrame(cameraImage)) {
-                usableCameraImage = cameraImage
-            } else {
-                usableCameraImage = nil
-            }
-
+        if !isCameraOnly && layout == .macWithPip && project.style.portraitMode != "off",
+           cameraTrack != nil {
             if usableCameraImage != nil || !isRealVideoCamera {
                 let baseScale = min(
                     max(project.style.portraitScale, AppConstants.portraitMinScale),

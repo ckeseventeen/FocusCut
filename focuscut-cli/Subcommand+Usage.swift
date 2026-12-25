@@ -21,7 +21,7 @@ extension Subcommand {
         case .roughCut:
             return "用法：focuscut-cli rough-cut --project <工程包目录> [--offline] [--fillers] [--model <名>] [--endpoint <URL>] [--account <名>]"
         case .export:
-            return "用法：focuscut-cli export --project <工程包目录> [--format mp4|gif|fcpxml|srt] [--preset 1080p|4k|3x4] [--out <路径>] [--measure]"
+            return "用法：focuscut-cli export --project <工程包目录> [--format mp4|wav|gif|fcpxml|srt] [--preset 1080p|4k|3x4] [--out <路径>] [--measure]"
         case .context:
             return "用法：focuscut-cli context --project <工程包目录> [--out <文件.json>]\n输出带双指纹的完整只读工程上下文 JSON。"
         case .plan:

@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-@testable import FocusCut
 
 @Suite("AI 提案审阅抽屉与 3:4 竖版导出模型测试")
 struct ProposalReviewAndExportTests {

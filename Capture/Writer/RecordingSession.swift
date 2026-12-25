@@ -111,15 +111,16 @@ public actor RecordingSession {
 
             let initialTracks = buildInitialTracks(request)
             let formatter = ISO8601DateFormatter()
+            let hasScreenTrack = request.includeMacScreen || request.includeIOSScreen
             let initialStyle = request.initialStyle ?? Style(
                 wallpaper: "gradient_midnight",
                 paddingPx: 64,
                 cornerRadiusPx: 20,
                 portraitMode: request.includeCamera ? "blur_background" : "off",
                 iosBezelEnabled: request.includeIOSScreen,
-                cursorEnabled: request.configuration.hideSystemCursor,
-                clickEffectEnabled: request.configuration.hideSystemCursor,
-                keystrokeOverlayEnabled: request.configuration.recordKeystrokes && request.configuration.hideSystemCursor
+                cursorEnabled: hasScreenTrack && request.configuration.hideSystemCursor,
+                clickEffectEnabled: hasScreenTrack && request.configuration.hideSystemCursor,
+                keystrokeOverlayEnabled: hasScreenTrack && request.configuration.recordKeystrokes && request.configuration.hideSystemCursor
             )
             let initialProject = Project(
                 schemaVersion: AppConstants.schemaVersion,
@@ -277,6 +278,7 @@ public actor RecordingSession {
             throw error
         }
 
+        let hasScreenTrack = project.tracks.contains { $0.type == .macScreen || $0.type == .iosScreen }
         let hasIOSOnly = project.tracks.contains { $0.type == .iosScreen }
             && !project.tracks.contains { $0.type == .macScreen }
         let defaultLayout: Layout = hasIOSOnly ? .iosShowcase : .macWithPip
@@ -289,11 +291,13 @@ public actor RecordingSession {
             layout: defaultLayout,
             audioFadeUs: AppConstants.audioCrossfadeUs
         )
-        let zooms = ZoomClusterer.generateZooms(
-            from: events,
-            sourceDurationUs: project.sourceDurationUs,
-            keepRanges: [keepSeg.range]
-        )
+        let zooms: [Zoom] = hasScreenTrack
+            ? ZoomClusterer.generateZooms(
+                from: events,
+                sourceDurationUs: project.sourceDurationUs,
+                keepRanges: [keepSeg.range]
+            )
+            : []
         let initialTimeline = Timeline(
             schemaVersion: AppConstants.schemaVersion,
             segments: [keepSeg],

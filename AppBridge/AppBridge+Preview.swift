@@ -308,6 +308,7 @@ extension AppRuntimeBridge {
         case .hd1080: .mp4_1080p60
         case .uhd4k60: .mp4_4k60
         case .vertical3x4: .mp4_3x4
+        case .wav: .wav
         case .gif: .gif
         case .fcpxml: .fcpxml
         case .srt: .srt

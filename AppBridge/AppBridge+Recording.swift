@@ -74,21 +74,25 @@ extension AppRuntimeBridge {
             }
         }
 
+        let includeMacScreen = selectedKinds.contains(.macScreen)
+        let includeCamera = selectedKinds.contains(.camera)
+        let includeIOS = selectedKinds.contains(.iosScreen) && iosID != nil
+        let includeScreen = includeMacScreen || includeIOS
+
         let config = CaptureConfiguration(
             scope: scope,
             excludedWindowIDs: excluded,
-            hideSystemCursor: hasAccessibility,
-            captureSystemAudio: recorderModel.captureSystemAudio,
+            hideSystemCursor: includeMacScreen && hasAccessibility,
+            captureSystemAudio: includeMacScreen && recorderModel.captureSystemAudio,
             captureIOSDeviceID: iosID,
             captureCameraID: camID,
             captureMicrophoneID: micID,
-            recordKeystrokes: hasAccessibility,
+            recordKeystrokes: includeMacScreen && hasAccessibility,
             canvas: recorderModel.recordingQuality.canvas
         )
 
-        let includeCamera = selectedKinds.contains(.camera)
-        let includeIOS = selectedKinds.contains(.iosScreen) && iosID != nil
         let initialStyle = recorderModel.buildInitialStyle(
+            includeScreen: includeScreen,
             includeCamera: includeCamera,
             includeIOS: includeIOS,
             hideSystemCursor: hasAccessibility,
@@ -98,7 +102,7 @@ extension AppRuntimeBridge {
         let request = RecordingRequest(
             packageRoot: rootURL,
             configuration: config,
-            includeMacScreen: selectedKinds.contains(.macScreen),
+            includeMacScreen: includeMacScreen,
             includeIOSScreen: includeIOS,
             includeCamera: includeCamera,
             includeMicrophone: selectedKinds.contains(.microphone),

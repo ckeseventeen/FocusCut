@@ -89,6 +89,8 @@ extension Commands {
                 Output.printError("未知 mp4 规格 '--preset \(presetArg)'，可选 1080p / 4k / 3x4")
                 return 2
             }
+        case "wav":
+            exportPreset = .wav
         case "gif":
             exportPreset = .gif
         case "fcpxml":
@@ -96,7 +98,7 @@ extension Commands {
         case "srt":
             exportPreset = .srt
         default:
-            Output.printError("未知导出格式 '--format \(format)'，可选 mp4 / gif / fcpxml / srt")
+            Output.printError("未知导出格式 '--format \(format)'，可选 mp4 / wav / gif / fcpxml / srt")
             return 2
         }
 

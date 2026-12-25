@@ -65,6 +65,50 @@ enum RecorderBlockReason: Equatable {
     case message(String)
 }
 
+/// 根据已选采集源推导的录制模式（支持录屏组合 / 人像单轨口播 / 纯口播）。
+enum RecordingMode: String, Equatable, Sendable {
+    case screen
+    case cameraOnly
+    case audioOnly
+    case none
+
+    var shortTitle: String {
+        switch self {
+        case .screen: return "录屏录制"
+        case .cameraOnly: return "人像口播"
+        case .audioOnly: return "纯口播"
+        case .none: return "未选源"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .screen: return "display"
+        case .cameraOnly: return "person.crop.rectangle"
+        case .audioOnly: return "waveform"
+        case .none: return "nosign"
+        }
+    }
+
+    var idlePreviewBadge: String {
+        switch self {
+        case .screen: return "实时组合预监"
+        case .cameraOnly: return "人像口播预监"
+        case .audioOnly: return "纯口播预监"
+        case .none: return "等待选择采集源"
+        }
+    }
+
+    var activePreviewBadge: String {
+        switch self {
+        case .screen: return "实时组合录制"
+        case .cameraOnly: return "人像口播录制"
+        case .audioOnly: return "纯口播录制"
+        case .none: return "录制中"
+        }
+    }
+}
+
 struct RecorderSource: Identifiable, Equatable {
     enum Kind: String, CaseIterable, Equatable {
         case macScreen, iosScreen, camera, microphone
@@ -87,7 +131,8 @@ struct RecorderSource: Identifiable, Equatable {
             }
         }
 
-        var isPictureSource: Bool { self == .macScreen || self == .iosScreen }
+        var isScreenSource: Bool { self == .macScreen || self == .iosScreen }
+        var isPictureSource: Bool { self == .macScreen || self == .iosScreen || self == .camera }
 
         var requiredPermission: PermissionKind {
             switch self {

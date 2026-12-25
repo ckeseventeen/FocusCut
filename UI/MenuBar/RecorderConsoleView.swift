@@ -31,7 +31,7 @@ struct RecorderConsoleView: View {
             Text("FocusCut 录制控制台")
                 .font(.headline)
 
-            Text("\(model.recordingQuality.title) · \(model.selectedSources.count) 路采集源")
+            Text("\(model.recordingMode.shortTitle) · \(model.recordingQuality.title) · \(model.selectedSources.count) 路源")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 9)
@@ -151,7 +151,7 @@ struct RecorderConsoleView: View {
     private var sourcesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("采集源")
+                Text("录制模式与采集源")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -159,6 +159,8 @@ struct RecorderConsoleView: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
+
+            RecorderQuickModePicker(model: model)
 
             Card(padding: 12) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -242,7 +244,7 @@ struct RecorderConsoleView: View {
                         .frame(width: 150, alignment: .trailing)
                     }
 
-                    if !model.availableWindows.isEmpty {
+                    if model.isMacScreenSelected && !model.availableWindows.isEmpty {
                         Divider()
 
                         HStack {
