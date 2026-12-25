@@ -115,4 +115,15 @@ struct TeleprompterTests {
         let r4 = engine.processCumulativeTranscript("这里继续自由补充一点背景", atUs: 11_000_000)
         #expect(r4.state.isHoldingOffScript == true)
     }
+
+    @Test("超长无句号口播稿按逗号软拆分，常规短句保持完整不拆散")
+    func overlongCommaSentenceSoftSplit() {
+        let normal = "今天我们演示 FocusCut 的多源分轨录屏功能，支持后期无损调整。"
+        let longRunOn = "首先我们把屏幕录制和摄像头全部勾选好并且确认麦克风输入正常，接着打开需要演示的代码仓库展示整个目录结构和核心模块职责，最后再回到剪辑台通过逐字稿直接删掉口误并一键导出高清成片。"
+        let doc = ScriptDocument.parse(markdown: "\(normal)\n\(longRunOn)")
+
+        #expect(doc.sentences.first?.text == normal)
+        #expect(doc.sentences.count >= 3)
+        #expect(doc.sentences.dropFirst().map(\.text).joined() == longRunOn)
+    }
 }

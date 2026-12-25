@@ -5,6 +5,38 @@ import Foundation
 @Observable
 final class TeleprompterModel {
 
+    enum HUDSizePreset: String, CaseIterable, Identifiable {
+        case compact
+        case standard
+        case large
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .compact: return "紧凑"
+            case .standard: return "标准"
+            case .large: return "宽大"
+            }
+        }
+
+        var width: Double {
+            switch self {
+            case .compact: return 480
+            case .standard: return 580
+            case .large: return 720
+            }
+        }
+
+        var height: Double {
+            switch self {
+            case .compact: return 170
+            case .standard: return 220
+            case .large: return 300
+            }
+        }
+    }
+
     var isEnabled: Bool = false {
         didSet {
             if isEnabled != oldValue {
@@ -34,6 +66,19 @@ final class TeleprompterModel {
         }
     }
 
+    var hudSizePreset: HUDSizePreset = .standard {
+        didSet {
+            guard hudSizePreset != oldValue else { return }
+            hudWidth = hudSizePreset.width
+            hudHeight = hudSizePreset.height
+            onHUDSizeChanged?()
+        }
+    }
+
+    private(set) var hudWidth: Double = AppConstants.prompterHUDDefaultWidth
+    private(set) var hudHeight: Double = AppConstants.prompterHUDDefaultHeight
+    var fontSize: Double = AppConstants.prompterDefaultFontSize
+
     var wordsPerMinute: Int = AppConstants.prompterDefaultWPM
     var isClickThroughEnabled: Bool = true {
         didSet {
@@ -52,6 +97,7 @@ final class TeleprompterModel {
 
     var currentRecordingTimeUsProvider: (() -> Int64)?
     var onHUDStateChanged: (() -> Void)?
+    var onHUDSizeChanged: (() -> Void)?
     var onModeChanged: (() -> Void)?
 
     init() {
@@ -129,6 +175,20 @@ final class TeleprompterModel {
         if let anchor = update.matchedAnchor {
             lastMatchedAnchor = anchor
         }
+    }
+
+    func cycleHUDSizePreset() {
+        switch hudSizePreset {
+        case .compact: hudSizePreset = .standard
+        case .standard: hudSizePreset = .large
+        case .large: hudSizePreset = .compact
+        }
+    }
+
+    func jumpToSentence(_ index: Int, atUs timeUs: Int64? = nil) {
+        guard !document.sentences.isEmpty else { return }
+        let target = min(max(0, index), document.sentences.count - 1)
+        trackerState = alignmentEngine.jump(to: target, atUs: resolvedTimeUs(timeUs))
     }
 
     func advanceSentence(atUs timeUs: Int64? = nil) {

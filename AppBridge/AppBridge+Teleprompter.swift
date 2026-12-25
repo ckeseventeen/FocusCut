@@ -11,6 +11,13 @@ extension AppRuntimeBridge {
         teleprompterModel.onHUDStateChanged = { [weak self] in
             self?.syncTeleprompterHUD()
         }
+        teleprompterModel.onHUDSizeChanged = { [weak self] in
+            guard let self else { return }
+            self.teleprompterHUD.resizePreservingTopCenter(
+                width: self.teleprompterModel.hudWidth,
+                height: self.teleprompterModel.hudHeight
+            )
+        }
         teleprompterModel.onModeChanged = { [weak self] in
             self?.handleTeleprompterModeChangedDuringRecording()
         }

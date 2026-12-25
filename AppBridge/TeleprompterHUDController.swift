@@ -21,10 +21,7 @@ final class TeleprompterHUDController {
     }
 
     func show(model: TeleprompterModel, onClose: @escaping () -> Void) {
-        let size = NSSize(
-            width: AppConstants.prompterHUDDefaultWidth,
-            height: AppConstants.prompterHUDDefaultHeight
-        )
+        let size = clampedSize(width: model.hudWidth, height: model.hudHeight)
         if let existing = panel {
             syncInteractionMode(isClickThrough: model.isClickThroughEnabled)
             if !hasPositionedOnce {
@@ -39,9 +36,17 @@ final class TeleprompterHUDController {
 
         let newPanel = NSPanel(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.nonactivatingPanel, .borderless],
+            styleMask: [.nonactivatingPanel, .borderless, .resizable],
             backing: .buffered,
             defer: false
+        )
+        newPanel.minSize = NSSize(
+            width: AppConstants.prompterHUDMinWidth,
+            height: AppConstants.prompterHUDMinHeight
+        )
+        newPanel.maxSize = NSSize(
+            width: AppConstants.prompterHUDMaxWidth,
+            height: AppConstants.prompterHUDMaxHeight
         )
         newPanel.isFloatingPanel = true
         newPanel.hidesOnDeactivate = false
@@ -71,8 +76,30 @@ final class TeleprompterHUDController {
         panel.isMovableByWindowBackground = !isClickThrough
     }
 
+    func resizePreservingTopCenter(width: Double, height: Double) {
+        guard let panel else { return }
+        let targetSize = clampedSize(width: width, height: height)
+        var x = panel.frame.midX - targetSize.width * 0.5
+        var y = panel.frame.maxY - targetSize.height
+        if let visible = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+            x = min(max(visible.minX + 6, x), max(visible.minX + 6, visible.maxX - targetSize.width - 6))
+            y = min(max(visible.minY + 6, y), max(visible.minY + 6, visible.maxY - targetSize.height - 6))
+        }
+        let targetFrame = NSRect(origin: NSPoint(x: x, y: y), size: targetSize)
+        if targetFrame != panel.frame {
+            panel.setFrame(targetFrame, display: true, animate: true)
+        }
+    }
+
     func hide() {
         panel?.orderOut(nil)
+    }
+
+    private func clampedSize(width: Double, height: Double) -> NSSize {
+        NSSize(
+            width: min(max(width, AppConstants.prompterHUDMinWidth), AppConstants.prompterHUDMaxWidth),
+            height: min(max(height, AppConstants.prompterHUDMinHeight), AppConstants.prompterHUDMaxHeight)
+        )
     }
 
     private func positionUnderTopCamera(_ window: NSPanel, size: NSSize) {

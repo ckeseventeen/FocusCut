@@ -22,12 +22,26 @@ jobs:
       - name: Run FocusCutCore unit tests
         run: swift test --filter FocusCutCoreTests
 
+      - name: Run skills Python unit tests
+        run: python3 -B -m unittest discover -s skills/focuscut/tests -v
+
       - name: Generate Xcode project and build macOS App (unsigned CI check)
         run: |
           xcodegen generate --quiet
           xcodebuild build \
             -scheme FocusCut \
             -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="-"
+
+      - name: Run FocusCutAppTests (state and settings suites)
+        run: |
+          xcodebuild test \
+            -scheme FocusCut \
+            -destination 'platform=macOS' \
+            -only-testing:FocusCutAppTests/AppStateLogicTests \
+            -only-testing:FocusCutAppTests/TimelineAndSettingsTests \
+            -only-testing:FocusCutAppTests/RecorderAndLibraryTests \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_IDENTITY="-"
 

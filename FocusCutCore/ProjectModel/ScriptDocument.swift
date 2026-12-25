@@ -165,13 +165,35 @@ public struct ScriptDocument: Codable, Equatable, Sendable {
             buffer.append(ch)
             if delimiters.contains(ch) {
                 let piece = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !piece.isEmpty { results.append(piece) }
+                if !piece.isEmpty { results.append(contentsOf: splitOverlongClause(piece)) }
                 buffer = ""
             }
         }
         let remainder = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !remainder.isEmpty { results.append(remainder) }
+        if !remainder.isEmpty { results.append(contentsOf: splitOverlongClause(remainder)) }
         return results
+    }
+
+    private static func splitOverlongClause(_ sentence: String) -> [String] {
+        guard sentence.count > AppConstants.prompterSoftClauseMaxChars else {
+            return [sentence]
+        }
+        let commaDelimiters: Set<Character> = ["，", ",", "、"]
+        let chars = Array(sentence)
+        var chunks: [String] = []
+        var buffer = ""
+        for (idx, ch) in chars.enumerated() {
+            buffer.append(ch)
+            let remaining = chars.count - idx - 1
+            if commaDelimiters.contains(ch), buffer.count >= 24, remaining >= 16 {
+                let piece = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !piece.isEmpty { chunks.append(piece) }
+                buffer = ""
+            }
+        }
+        let remainder = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remainder.isEmpty { chunks.append(remainder) }
+        return chunks.isEmpty ? [sentence] : chunks
     }
 
     private static let stopWords: Set<String> = [

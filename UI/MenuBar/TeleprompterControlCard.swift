@@ -35,6 +35,9 @@ struct TeleprompterControlCard: View {
                         modePickerRow
 
                         Divider()
+                        hudAppearanceRow
+
+                        Divider()
                         ConsoleToggleRow(
                             title: "鼠标点击穿透",
                             subtitle: "开启后可直接点穿提词浮窗操作下方应用",
@@ -59,6 +62,41 @@ struct TeleprompterControlCard: View {
         }
         .sheet(isPresented: $isScriptSheetPresented) {
             TeleprompterScriptEditorSheet(model: model)
+        }
+    }
+
+    private var hudAppearanceRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("浮窗尺寸")
+                    .font(.callout)
+                Spacer()
+                Picker("浮窗尺寸", selection: Bindable(model).hudSizePreset) {
+                    ForEach(TeleprompterModel.HUDSizePreset.allCases) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 170)
+            }
+
+            HStack {
+                Text("正文字号")
+                    .font(.callout)
+                Spacer()
+                Stepper(
+                    "\(Int(model.fontSize)) pt",
+                    value: Bindable(model).fontSize,
+                    in: AppConstants.prompterMinFontSize...AppConstants.prompterMaxFontSize,
+                    step: 1
+                )
+                .font(.caption.monospacedDigit())
+            }
+
+            Text("关闭「鼠标点击穿透」后，可直接拖动浮窗位置、拉动边缘调大小或点击句子跳转")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
     }
 

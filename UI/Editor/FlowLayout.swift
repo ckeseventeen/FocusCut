@@ -22,13 +22,15 @@ struct FlowLayout: SwiftUI.Layout {
         cache: inout ()
     ) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
+        let itemProposal = maxWidth.isFinite ? ProposedViewSize(width: maxWidth, height: nil) : .unspecified
         var x: CGFloat = 0
         var y: CGFloat = 0
         var lineHeight: CGFloat = 0
         var widest: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let rawSize = subview.sizeThatFits(itemProposal)
+            let size = CGSize(width: min(rawSize.width, maxWidth), height: rawSize.height)
             if x > 0 && x + size.width > maxWidth {
                 x = 0
                 y += lineHeight + lineSpacing
@@ -48,12 +50,14 @@ struct FlowLayout: SwiftUI.Layout {
         subviews: SwiftUI.Layout.Subviews,
         cache: inout ()
     ) {
+        let itemProposal = ProposedViewSize(width: bounds.width, height: nil)
         var x = bounds.minX
         var y = bounds.minY
         var lineHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let rawSize = subview.sizeThatFits(itemProposal)
+            let size = CGSize(width: min(rawSize.width, bounds.width), height: rawSize.height)
             if x > bounds.minX && x + size.width > bounds.maxX {
                 x = bounds.minX
                 y += lineHeight + lineSpacing

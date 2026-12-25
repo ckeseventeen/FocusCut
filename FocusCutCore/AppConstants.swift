@@ -185,15 +185,23 @@ public enum AppConstants {
     /// 单句语音跟随推进所需的最低锚点权重命中比例。
     public static let prompterMinAnchorMatchRatio: Double = 0.45
 
-    /// 提词器顶置窄幅浮窗默认宽度与高度（pt）：容纳 3 行 16pt 当前句 + 1 行下一句预告。
-    public static let prompterHUDDefaultWidth: Double = 440
-    public static let prompterHUDDefaultHeight: Double = 168
+    /// 提词器顶置浮窗默认宽度与高度（pt）。
+    public static let prompterHUDDefaultWidth: Double = 580
+    public static let prompterHUDDefaultHeight: Double = 220
 
-    /// 提词器当前句最多显示行数；超长句先缩小字号，再在第 3 行末尾截断。
-    public static let prompterCurrentSentenceLineLimit: Int = 3
+    /// 提词器浮窗尺寸边界（pt）。
+    public static let prompterHUDMinWidth: Double = 420
+    public static let prompterHUDMaxWidth: Double = 960
+    public static let prompterHUDMinHeight: Double = 140
+    public static let prompterHUDMaxHeight: Double = 520
 
-    /// 提词器当前句允许缩小到的最小字号比例（16pt × 0.72 ≈ 11.5pt）。
-    public static let prompterMinimumTextScale: Double = 0.72
+    /// 提词器浮窗正文字号默认与边界（pt）。
+    public static let prompterDefaultFontSize: Double = 16
+    public static let prompterMinFontSize: Double = 13
+    public static let prompterMaxFontSize: Double = 26
+
+    /// 无句末标点的超长句按逗号软拆分的字数阈值。
+    public static let prompterSoftClauseMaxChars: Int = 56
 
     // MARK: - 音频响度归一化与智能避让
 
