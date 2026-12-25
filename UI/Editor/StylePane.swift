@@ -114,6 +114,12 @@ struct StylePane: View {
                     set: { value in model.updateStyle { $0.portraitMirrored = value } }
                 ))
                 .disabled(portraitOff)
+
+                Toggle("自然肤质磨皮（不瘦脸）", isOn: Binding(
+                    get: { model.style.portraitBeautyEnabled },
+                    set: { value in model.updateStyle { $0.portraitBeautyEnabled = value } }
+                ))
+                .disabled(portraitOff)
             }
 
             Section("音频混音") {
@@ -148,6 +154,12 @@ struct StylePane: View {
                     onEditingChanged: handleStyleSliderEditing
                 )
                 .disabled(model.style.systemAudioMuted)
+
+                Toggle("配乐 / 系统音自动闪避人声", isOn: Binding(
+                    get: { model.style.autoDuckBgmEnabled },
+                    set: { value in model.updateStyle { $0.autoDuckBgmEnabled = value } }
+                ))
+                .disabled(model.style.micMuted || model.style.systemAudioMuted)
             }
 
             Section("交互增强") {

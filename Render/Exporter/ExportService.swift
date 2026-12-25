@@ -7,13 +7,14 @@ import FocusCutCore
 public enum ExportFormatPreset: String, CaseIterable, Codable, Sendable {
     case mp4_1080p60
     case mp4_4k60
+    case mp4_3x4
     case gif
     case fcpxml
     case srt
 
     public var defaultFileExtension: String {
         switch self {
-        case .mp4_1080p60, .mp4_4k60: return "mp4"
+        case .mp4_1080p60, .mp4_4k60, .mp4_3x4: return "mp4"
         case .gif: return "gif"
         case .fcpxml: return "fcpxml"
         case .srt: return "srt"
@@ -107,6 +108,17 @@ public enum ExportService {
                 normalizeLoudness: normalizeLoudness,
                 onProgress: onProgress
             )
+        case .mp4_3x4:
+            framesRendered = try await VideoExporter.exportMP4(
+                package: package,
+                project: project,
+                timeline: timeline,
+                events: events,
+                config: .vertical3x4,
+                outputURL: destination,
+                normalizeLoudness: normalizeLoudness,
+                onProgress: onProgress
+            )
         case .gif:
             framesRendered = try await GIFExporter.exportGIF(
                 package: package,
@@ -155,7 +167,12 @@ public enum ExportService {
 
     public static func defaultOutputURL(package: ProjectPackage, preset: ExportFormatPreset) -> URL {
         let baseName = package.root.deletingPathExtension().lastPathComponent
-        let suffix = preset == .mp4_4k60 ? "_4k" : (preset == .mp4_1080p60 ? "_1080p" : "")
+        let suffix: String = switch preset {
+        case .mp4_4k60: "_4k"
+        case .mp4_1080p60: "_1080p"
+        case .mp4_3x4: "_3x4"
+        default: ""
+        }
         let filename = "\(baseName)\(suffix).\(preset.defaultFileExtension)"
         return package.derivedDirectory.appendingPathComponent(filename)
     }

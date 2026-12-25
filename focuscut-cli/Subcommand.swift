@@ -24,6 +24,7 @@ enum Subcommand: String, CaseIterable {
     case scanPii = "scan-pii"
     case autoDemo = "auto-demo"
     case demoSession = "demo-session"
+    case callout
 
     var summary: String {
         switch self {
@@ -48,6 +49,7 @@ enum Subcommand: String, CaseIterable {
         case .scanPii: return "采样源画面 OCR 自动扫描邮箱/IP/密钥并生成打码提案"
         case .autoDemo: return "按操作脚本自动操控电脑/网页舞台录屏、配音、挂数字人小窗并剪辑"
         case .demoSession: return "供 AI Computer Use 实时调用的平滑桌面操控与数字人挂轨原语"
+        case .callout: return "向 data/callouts.json 新增/列出/清空同步 UI 高亮标注框"
         }
     }
 
@@ -89,6 +91,8 @@ enum Subcommand: String, CaseIterable {
             return ["script", "out", "avatar", "avatar-cmd", "voice", "tts-cmd", "stage-script", "export-mp4", "export-srt"]
         case .demoSession:
             return ["action", "project", "ocr", "x", "y", "text", "keys", "delta-y", "avatar", "avatar-cmd", "shape", "corner"]
+        case .callout:
+            return ["project", "from-ms", "to-ms", "x", "y", "w", "h", "text", "color", "style"]
         }
     }
 
@@ -103,6 +107,7 @@ enum Subcommand: String, CaseIterable {
         case .frame: return ["zoom-none", "ocr"]
         case .declareClick: return ["recluster"]
         case .autoDemo: return ["dry-run"]
+        case .callout: return ["list", "clear"]
         default: return []
         }
     }

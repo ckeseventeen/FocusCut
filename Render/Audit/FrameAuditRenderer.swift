@@ -30,6 +30,7 @@ public enum FrameAuditRenderer {
             ? try package.loadMouseEvents()
             : []
         let redactions = try package.loadRedactions()
+        let callouts = try package.loadCallouts()
         let loadedTranscript = (project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled)
             ? (try? package.loadTranscript()) : nil
         let subtitleText: String? = project.style.subtitlesBurnEnabled
@@ -69,6 +70,7 @@ public enum FrameAuditRenderer {
             portraitQuality: .preview,
             context: ciContext,
             redactions: redactions,
+            callouts: callouts,
             subtitleText: subtitleText,
             chapters: chapters,
             disableZoom: disableZoom
@@ -125,6 +127,7 @@ public enum FrameAuditRenderer {
             ? try package.loadMouseEvents()
             : []
         let redactions = try package.loadRedactions()
+        let callouts = try package.loadCallouts()
 
         var screenFrames: [CGImage?] = []
         screenFrames.reserveCapacity(sampleTimes.count)
@@ -161,7 +164,8 @@ public enum FrameAuditRenderer {
                 screenImage: screenFrames[idx],
                 events: events,
                 context: ciContext,
-                redactions: redactions
+                redactions: redactions,
+                callouts: callouts
             ) {
                 FrameCanvasPrimitives.drawCGImageFlipped(rendered, in: rect, cg: cg)
             }

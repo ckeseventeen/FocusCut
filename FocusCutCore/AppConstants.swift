@@ -161,6 +161,8 @@ public enum AppConstants {
     public static let whisperModelPathDefaultsKey: String = "focuscut.whisper.model"
     public static let workspaceDirectoryDefaultsKey: String = "focuscut.workspace.directory"
     public static let lastExportDirectoryDefaultsKey: String = "focuscut.export.lastDirectory"
+    public static let obsidianScriptsDirectoryDefaultsKey: String = "focuscut.teleprompter.scriptsDirectory"
+    public static let defaultObsidianScriptsRelativePath: String = "ts-brain/03-Career/副业发展"
     public static let contentFactoryRecordingSubdir: String = "02-录制-FocusCut"
     public static let contentFactoryExportSubdir: String = "04-导出"
 

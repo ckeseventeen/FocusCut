@@ -21,6 +21,7 @@ public struct ProjectPackage: Sendable {
     public var scriptJSON: URL { root.appendingPathComponent("data/script.json") }
     public var prompterTelemetryJSON: URL { root.appendingPathComponent("data/prompter_telemetry.json") }
     public var redactionsJSON: URL { root.appendingPathComponent("data/redactions.json") }
+    public var calloutsJSON: URL { root.appendingPathComponent("data/callouts.json") }
     public var expectedJSON: URL { root.appendingPathComponent("expected.json") }
     public var mediaDirectory: URL { root.appendingPathComponent("media") }
     public var dataDirectory: URL { root.appendingPathComponent("data") }
@@ -74,6 +75,12 @@ public struct ProjectPackage: Sendable {
         return try JSONDecoder().decode(RedactionDocument.self, from: Data(contentsOf: redactionsJSON)).regions
     }
 
+    /// 读 `data/callouts.json`（若未配置 UI 标注框则返回空数组）。
+    public func loadCallouts() throws -> [CalloutAnnotation] {
+        guard FileManager.default.fileExists(atPath: calloutsJSON.path) else { return [] }
+        return try JSONDecoder().decode(CalloutDocument.self, from: Data(contentsOf: calloutsJSON)).items
+    }
+
     /// 原子写入提词脚本 `data/script.json`。
     public func saveScript(_ script: ScriptDocument) throws {
         try writeJSON(script, to: scriptJSON)
@@ -87,6 +94,11 @@ public struct ProjectPackage: Sendable {
     /// 原子写入隐私打码区域 `data/redactions.json`。
     public func saveRedactions(_ regions: [RedactionRegion]) throws {
         try writeJSON(RedactionDocument(regions: regions), to: redactionsJSON)
+    }
+
+    /// 原子写入 UI 高亮标注框 `data/callouts.json`。
+    public func saveCallouts(_ items: [CalloutAnnotation]) throws {
+        try writeJSON(CalloutDocument(items: items), to: calloutsJSON)
     }
 
     /// 读合成样本的已知答案 `expected.json`。非合成样本没有这个文件。

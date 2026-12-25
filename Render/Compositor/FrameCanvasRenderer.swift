@@ -27,6 +27,7 @@ public enum FrameCanvasRenderer {
         context: CIContext,
         backdropCache: FrameBackdropCache? = nil,
         redactions: [RedactionRegion] = [],
+        callouts: [CalloutAnnotation] = [],
         subtitleText: String? = nil,
         chapters: [VideoChapter] = [],
         disableZoom: Bool = false
@@ -61,6 +62,7 @@ public enum FrameCanvasRenderer {
             context: context,
             backdropCache: backdropCache,
             redactions: redactions,
+            callouts: callouts,
             subtitleText: subtitleText,
             chapters: chapters,
             disableZoom: disableZoom
@@ -85,6 +87,7 @@ public enum FrameCanvasRenderer {
         context: CIContext,
         backdropCache: FrameBackdropCache? = nil,
         redactions: [RedactionRegion] = [],
+        callouts: [CalloutAnnotation] = [],
         subtitleText: String? = nil,
         chapters: [VideoChapter] = [],
         disableZoom: Bool = false
@@ -124,6 +127,7 @@ public enum FrameCanvasRenderer {
             context: context,
             backdropCache: backdropCache,
             redactions: redactions,
+            callouts: callouts,
             subtitleText: subtitleText,
             chapters: chapters,
             disableZoom: disableZoom
@@ -147,6 +151,7 @@ public enum FrameCanvasRenderer {
         context: CIContext,
         backdropCache: FrameBackdropCache?,
         redactions: [RedactionRegion],
+        callouts: [CalloutAnnotation],
         subtitleText: String?,
         chapters: [VideoChapter],
         disableZoom: Bool
@@ -182,7 +187,7 @@ public enum FrameCanvasRenderer {
         } else {
             primaryImage = screenImage
             if let primaryImage, primaryImage.width > 0, primaryImage.height > 0 {
-                contentRect = aspectFitRect(
+                contentRect = FrameCanvasLayout.aspectFitRect(
                     imageSize: CGSize(width: primaryImage.width, height: primaryImage.height),
                     in: rawContentRect
                 )
@@ -215,7 +220,7 @@ public enum FrameCanvasRenderer {
         cg.addPath(FrameCanvasPrimitives.clampedRoundedRectPath(contentRect, radius: safeCornerRadius))
         cg.clip()
 
-        let zoomedRect = applyZoom(zoom, to: contentRect)
+        let zoomedRect = FrameCanvasLayout.applyZoom(zoom, to: contentRect)
         let hasVisualTrack = project.tracks.contains {
             $0.type == .macScreen || $0.type == .iosScreen || $0.type == .camera
         }
@@ -234,6 +239,16 @@ public enum FrameCanvasRenderer {
                 primaryImage: primaryImage,
                 zoomedRect: zoomedRect,
                 context: context,
+                in: cg
+            )
+        }
+        if !callouts.isEmpty {
+            CalloutOverlay.draw(
+                callouts,
+                sourceUs: sourceUs,
+                zoomedRect: zoomedRect,
+                visibleBounds: contentRect,
+                canvasSize: outputSize,
                 in: cg
             )
         }
@@ -285,7 +300,7 @@ public enum FrameCanvasRenderer {
             let isCircle = project.style.portraitShape == "circle"
             let portraitWidth = isCircle ? portraitHeight : min(outputSize.width * 0.85, (portraitHeight * 4.0 / 3.0).rounded())
             let margin = outputSize.height * 0.055
-            let pRect = portraitRect(
+            let pRect = FrameCanvasLayout.portraitRect(
                 corner: project.style.portraitCorner,
                 size: CGSize(width: portraitWidth, height: portraitHeight),
                 margin: margin,
@@ -303,6 +318,7 @@ public enum FrameCanvasRenderer {
                 mode: project.style.portraitMode,
                 shape: project.style.portraitShape,
                 mirrored: project.style.portraitMirrored,
+                beautyEnabled: project.style.portraitBeautyEnabled,
                 quality: portraitQuality,
                 targetSize: pRect.size,
                 context: context
@@ -335,63 +351,5 @@ public enum FrameCanvasRenderer {
                 in: cg
             )
         }
-    }
-
-    private static func portraitRect(
-        corner: String,
-        size: CGSize,
-        margin: CGFloat,
-        outputSize: CGSize
-    ) -> CGRect {
-        let rightX = max(margin, outputSize.width - size.width - margin)
-        let centerY = max(margin, (outputSize.height - size.height) * 0.5)
-        let bottomY = max(margin, outputSize.height - size.height - margin)
-        switch corner {
-        case "top_left":
-            return CGRect(x: margin, y: margin, width: size.width, height: size.height)
-        case "top_right":
-            return CGRect(x: rightX, y: margin, width: size.width, height: size.height)
-        case "center_left":
-            return CGRect(x: margin, y: centerY, width: size.width, height: size.height)
-        case "center_right":
-            return CGRect(x: rightX, y: centerY, width: size.width, height: size.height)
-        case "bottom_left":
-            return CGRect(x: margin, y: bottomY, width: size.width, height: size.height)
-        default:
-            return CGRect(x: rightX, y: bottomY, width: size.width, height: size.height)
-        }
-    }
-
-    private static func aspectFitRect(imageSize: CGSize, in bounds: CGRect) -> CGRect {
-        let imgAspect = imageSize.width / max(1, imageSize.height)
-        let boxAspect = bounds.width / max(1, bounds.height)
-        guard abs(imgAspect - boxAspect) > 0.01 else { return bounds }
-        let fitW: CGFloat
-        let fitH: CGFloat
-        if imgAspect > boxAspect {
-            fitW = bounds.width
-            fitH = fitW / imgAspect
-        } else {
-            fitH = bounds.height
-            fitW = fitH * imgAspect
-        }
-        return CGRect(
-            x: bounds.midX - fitW * 0.5,
-            y: bounds.midY - fitH * 0.5,
-            width: fitW,
-            height: fitH
-        )
-    }
-
-    private static func applyZoom(_ zoom: EvaluatedZoom, to rect: CGRect) -> CGRect {
-        let s = CGFloat(max(1.0, zoom.scale))
-        let anchorX = rect.minX + CGFloat(zoom.target.x) * rect.width
-        let anchorY = rect.minY + CGFloat(zoom.target.y) * rect.height
-        return CGRect(
-            x: anchorX - (anchorX - rect.minX) * s,
-            y: anchorY - (anchorY - rect.minY) * s,
-            width: rect.width * s,
-            height: rect.height * s
-        )
     }
 }

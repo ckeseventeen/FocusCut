@@ -38,6 +38,8 @@ public struct VideoExportConfig: Sendable {
         useHEVC: true,
         portraitQuality: .exportAccurate
     )
+
+    public static let vertical3x4 = VideoExportConfig(width: 1080, height: 1440, fps: AppConstants.defaultFrameRate, useHEVC: false, portraitQuality: .exportAccurate)
 }
 
 /// 导出过程错误。
@@ -123,7 +125,7 @@ public enum VideoExporter {
             ]
         )
 
-        let processedWave = try await prepareProcessedAudio(
+        let processedWave = try await ExportAudioMixer.prepareProcessedAudio(
             package: package,
             project: project,
             timeline: timeline,
@@ -171,6 +173,7 @@ public enum VideoExporter {
         let backdropCache = FrameBackdropCache()
         let smoothedCursor = CursorSmoother.smoothedSamples(from: events)
         let redactions = (try? package.loadRedactions()) ?? []
+        let callouts = (try? package.loadCallouts()) ?? []
         let loadedTranscript = (project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled)
             ? (try? package.loadTranscript())
             : nil
@@ -258,6 +261,7 @@ public enum VideoExporter {
                         context: ciContext,
                         backdropCache: backdropCache,
                         redactions: redactions,
+                        callouts: callouts,
                         subtitleText: activeSubtitle,
                         chapters: chapters
                     ) else {
@@ -318,58 +322,6 @@ public enum VideoExporter {
 
         onProgress?(totalOutUs, totalOutUs, 0)
         return frameCount
-    }
-
-    private static func prepareProcessedAudio(
-        package: ProjectPackage,
-        project: Project,
-        timeline: Timeline,
-        normalizeLoudness: Bool
-    ) async throws -> PCMWaveFile? {
-        var sources: [AudioCrossfadeRenderer.Source] = []
-        let micGain = project.style.micMuted ? 0.0 : max(0.0, project.style.micVolume)
-        let sysGain = project.style.systemAudioMuted ? 0.0 : max(0.0, project.style.systemAudioVolume)
-
-        let audioTracks = project.tracks.filter { $0.type == .microphone || $0.type == .systemAudio }
-        for track in audioTracks {
-            let gain = track.type == .microphone ? micGain : sysGain
-            guard gain > 0.001 else { continue }
-            let url = package.trackURL(track)
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                throw VideoExportError.cannotCreateWriter("缺少声明的音频轨文件：\(track.file)")
-            }
-            if track.file.lowercased().hasSuffix(".wav") {
-                sources.append(.init(wave: try package.loadWave(for: track), startOffsetUs: track.startOffsetUs, gain: gain))
-            } else if let wave = try await AudioTrackDecoder.decode(from: url) {
-                sources.append(.init(wave: wave, startOffsetUs: track.startOffsetUs, gain: gain))
-            }
-        }
-
-        // 导入视频自动提取的“视频原声”已对应主画面文件，避免同一条音频混入两次。
-        let extractedPrimaryAudio = project.tracks.contains {
-            $0.type == .microphone && $0.device == "视频原声"
-        }
-        let primaryVisualType = [TrackType.macScreen, .iosScreen, .camera]
-            .first { type in project.tracks.contains { $0.type == type && MediaTrackImageLoader.isVideoTrack($0) } }
-        if sysGain > 0.001 {
-            for track in project.tracks where
-                [.macScreen, .iosScreen, .camera].contains(track.type)
-                    && MediaTrackImageLoader.isVideoTrack(track)
-            {
-                if extractedPrimaryAudio && track.type == primaryVisualType { continue }
-                let url = package.trackURL(track)
-                guard FileManager.default.fileExists(atPath: url.path) else {
-                    throw VideoExportError.cannotCreateWriter("缺少声明的视频轨文件：\(track.file)")
-                }
-                if let wave = try await AudioTrackDecoder.decode(from: url) {
-                    sources.append(.init(wave: wave, startOffsetUs: track.startOffsetUs, gain: sysGain))
-                }
-            }
-        }
-
-        guard !sources.isEmpty else { return nil }
-        let rendered = AudioCrossfadeRenderer.render(timeline: timeline, sources: sources)
-        return normalizeLoudness ? AudioLoudnessNormalizer.normalize(rendered).wave : rendered
     }
 
     private static func makeVideoCursor(

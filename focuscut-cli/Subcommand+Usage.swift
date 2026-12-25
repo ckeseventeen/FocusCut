@@ -21,7 +21,7 @@ extension Subcommand {
         case .roughCut:
             return "用法：focuscut-cli rough-cut --project <工程包目录> [--offline] [--fillers] [--model <名>] [--endpoint <URL>] [--account <名>]"
         case .export:
-            return "用法：focuscut-cli export --project <工程包目录> [--format mp4|gif|fcpxml|srt] [--preset 1080p|4k] [--out <路径>] [--measure]"
+            return "用法：focuscut-cli export --project <工程包目录> [--format mp4|gif|fcpxml|srt] [--preset 1080p|4k|3x4] [--out <路径>] [--measure]"
         case .context:
             return "用法：focuscut-cli context --project <工程包目录> [--out <文件.json>]\n输出带双指纹的完整只读工程上下文 JSON。"
         case .plan:
@@ -52,6 +52,8 @@ extension Subcommand {
             return "用法：focuscut-cli auto-demo --script <demo.json> [--out <工程.focuscut>] [--avatar <数字人.mp4> | --avatar-cmd <命令模板>] [--voice <音色>] [--tts-cmd <TTS命令模板>] [--export-mp4 <成片.mp4>] [--export-srt <字幕.srt>] [--dry-run]\n按声明式脚本自动完成分步配音合成、60fps 演示录屏、可选数字人小窗合轨与自动剪辑。"
         case .demoSession:
             return "用法：focuscut-cli demo-session --action locate-ocr|move-click|type|hotkey|scroll|attach-avatar [选项]\n供 AI Computer Use 实时调用的平滑桌面操控原语，及为已有工程挂载数字人小窗。"
+        case .callout:
+            return "用法：focuscut-cli callout --project <工程包目录> [--list | --clear | --from-ms <ms> --to-ms <ms> --x <0..1> --y <0..1> --w <0..1> --h <0..1> [--text <说明>] [--color #38BDF8] [--style highlight_box|badge]]"
         }
     }
 }

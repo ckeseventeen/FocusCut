@@ -70,6 +70,7 @@ struct FocusCutCLI {
             case .scanPii: code = try await Commands.scanPii(options)
             case .autoDemo: code = try await Commands.autoDemo(options)
             case .demoSession: code = try await Commands.demoSession(options)
+            case .callout: code = try Commands.callout(options)
             }
             exit(code)
         } catch let error as CLIError {

@@ -77,6 +77,7 @@ actor PreviewRenderWorker {
         )
         let wallpaperCG = loadCustomWallpaper(for: request.project.style, in: request.package)
         let redactions = (try? request.package.loadRedactions()) ?? []
+        let callouts = (try? request.package.loadCallouts()) ?? []
         let subtitleText: String? = request.project.style.subtitlesBurnEnabled
             ? SubtitleGenerator.activeCue(
                 atSourceUs: request.sourceUs,
@@ -107,6 +108,7 @@ actor PreviewRenderWorker {
             context: ciContext,
             backdropCache: backdropCache,
             redactions: redactions,
+            callouts: callouts,
             subtitleText: subtitleText,
             chapters: chapters
         )

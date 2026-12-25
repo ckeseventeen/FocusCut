@@ -78,6 +78,13 @@ final class TeleprompterModel {
     private(set) var hudWidth: Double = AppConstants.prompterHUDDefaultWidth
     private(set) var hudHeight: Double = AppConstants.prompterHUDDefaultHeight
     var fontSize: Double = AppConstants.prompterDefaultFontSize
+    var obsidianScriptsDirectoryPath: String = ""
+    var availableScripts: [ScriptLibraryScanner.ScriptFileEntry] = []
+    var activeScriptTitle: String?
+
+    var onSelectObsidianScript: ((ScriptLibraryScanner.ScriptFileEntry) -> Void)?
+    var onChooseObsidianScriptsDirectory: (() -> Void)?
+    var onRefreshObsidianScripts: (() -> Void)?
 
     var wordsPerMinute: Int = AppConstants.prompterDefaultWPM
     var isClickThroughEnabled: Bool = true {

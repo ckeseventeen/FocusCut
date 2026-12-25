@@ -84,8 +84,9 @@ extension Commands {
             switch presetArg {
             case "1080p": exportPreset = .mp4_1080p60
             case "4k": exportPreset = .mp4_4k60
+            case "3x4": exportPreset = .mp4_3x4
             default:
-                Output.printError("未知 mp4 规格 '--preset \(presetArg)'，可选 1080p / 4k")
+                Output.printError("未知 mp4 规格 '--preset \(presetArg)'，可选 1080p / 4k / 3x4")
                 return 2
             }
         case "gif":

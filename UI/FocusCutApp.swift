@@ -45,6 +45,11 @@ struct FocusCutApp: App {
                 }
                 .keyboardShortcut("n", modifiers: [.command])
 
+                Button("运行 AI 脚本演示…") {
+                    bridge.presentAutoDemoPanel()
+                }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+
                 Button("导入外部素材…") {
                     bridge.presentExternalImportPanel()
                 }
@@ -133,6 +138,7 @@ struct FocusCutApp: App {
             EditorView(
                 model: bridge.editorModel,
                 exportModel: bridge.exportModel,
+                proposalReviewModel: bridge.proposalReviewModel,
                 onImport: bridge.attachExternalMedia,
                 onBackToProjects: {
                     bridge.closeCurrentProject()

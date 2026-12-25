@@ -28,6 +28,7 @@ final class AppRuntimeBridge {
     let cameraPreviewMonitor = CameraPreviewMonitor()
     let floatingPreviewHUD = FloatingPreviewHUDController()
     let teleprompterModel = TeleprompterModel()
+    let proposalReviewModel = ProposalReviewModel()
     let teleprompterHUD = TeleprompterHUDController()
     let livePrompterSpeech = LivePrompterSpeechEngine()
     var teleprompterAutoScrollTask: Task<Void, Never>?
@@ -105,6 +106,7 @@ final class AppRuntimeBridge {
         self.exportModel = ExportModel(timelineDurationUs: Fixtures.editor().timelineDurationUs)
 
         bindWorkspaceSettingsCallbacks()
+        bindProposalReviewCallbacks()
         bindRecorderCallbacks()
         bindTeleprompterCallbacks()
         bindProjectListCallbacks()
@@ -316,6 +318,7 @@ final class AppRuntimeBridge {
                     destinationURL: defaultDest
                 )
                 self.bindEditorAndExportCallbacks()
+                self.refreshPendingProposals()
                 self.loadWaveformAsync(for: pkg, project: project, into: model)
                 self.schedulePreviewRender()
                 self.requestOpenEditorWindow()

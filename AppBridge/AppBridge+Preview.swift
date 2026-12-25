@@ -79,7 +79,12 @@ extension AppRuntimeBridge {
 
     func defaultExportURL(for package: ProjectPackage, spec: ExportModel.Spec) -> URL {
         let baseName = package.root.deletingPathExtension().lastPathComponent
-        let suffix = spec == .uhd4k60 ? "_4k" : (spec == .hd1080 ? "_1080p" : "")
+        let suffix: String = switch spec {
+        case .uhd4k60: "_4k"
+        case .hd1080: "_1080p"
+        case .vertical3x4: "_3x4"
+        default: ""
+        }
         let filename = "\(baseName)\(suffix).\(spec.fileExtension)"
         let storedLastDir: URL? = persistsWorkspacePreference
             ? UserDefaults.standard.string(forKey: AppConstants.lastExportDirectoryDefaultsKey)
@@ -302,6 +307,7 @@ extension AppRuntimeBridge {
         let preset: ExportFormatPreset = switch spec {
         case .hd1080: .mp4_1080p60
         case .uhd4k60: .mp4_4k60
+        case .vertical3x4: .mp4_3x4
         case .gif: .gif
         case .fcpxml: .fcpxml
         case .srt: .srt

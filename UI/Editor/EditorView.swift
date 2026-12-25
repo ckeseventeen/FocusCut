@@ -8,6 +8,7 @@ struct EditorView: View {
     @Environment(\.isOffscreenShot) private var isOffscreenShot
     let model: EditorModel
     let exportModel: ExportModel
+    let proposalReviewModel: ProposalReviewModel?
     let onImport: (ImportedTrackRole) -> Void
     let onBackToProjects: (() -> Void)?
     let onOpenSettings: (() -> Void)?
@@ -15,12 +16,14 @@ struct EditorView: View {
     let onDropURLs: (@MainActor ([URL]) -> Void)?
 
     @State private var isExportPresented = false
+    @State private var isProposalReviewPresented = false
     @State private var isPlaying = false
     @State private var isDropTargeted = false
 
     init(
         model: EditorModel,
         exportModel: ExportModel,
+        proposalReviewModel: ProposalReviewModel? = nil,
         onImport: @escaping (ImportedTrackRole) -> Void = { _ in },
         onBackToProjects: (() -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil,
@@ -29,6 +32,7 @@ struct EditorView: View {
     ) {
         self.model = model
         self.exportModel = exportModel
+        self.proposalReviewModel = proposalReviewModel
         self.onImport = onImport
         self.onBackToProjects = onBackToProjects
         self.onOpenSettings = onOpenSettings
@@ -85,12 +89,19 @@ struct EditorView: View {
                 model: model,
                 onExport: { isExportPresented = true },
                 onImport: onImport,
-                onBackToProjects: onBackToProjects
+                onBackToProjects: onBackToProjects,
+                onOpenProposals: proposalReviewModel != nil ? { isProposalReviewPresented = true } : nil,
+                pendingProposalCount: proposalReviewModel?.pendingCount ?? 0
             )
         }
         .toolbarRole(.editor)
         .sheet(isPresented: $isExportPresented) {
             ExportPanelView(model: exportModel)
+        }
+        .sheet(isPresented: $isProposalReviewPresented) {
+            if let proposalReviewModel {
+                ProposalReviewSheet(model: proposalReviewModel)
+            }
         }
         .onChange(of: exportRequestCount) { _, _ in
             isExportPresented = true

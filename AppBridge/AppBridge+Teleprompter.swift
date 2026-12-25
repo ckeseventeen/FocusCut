@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 extension AppRuntimeBridge {
 
@@ -21,6 +22,57 @@ extension AppRuntimeBridge {
         teleprompterModel.onModeChanged = { [weak self] in
             self?.handleTeleprompterModeChangedDuringRecording()
         }
+        teleprompterModel.onRefreshObsidianScripts = { [weak self] in
+            self?.refreshObsidianScripts()
+        }
+        teleprompterModel.onSelectObsidianScript = { [weak self] entry in
+            self?.loadObsidianScript(entry)
+        }
+        teleprompterModel.onChooseObsidianScriptsDirectory = { [weak self] in
+            self?.chooseObsidianScriptsDirectory()
+        }
+        refreshObsidianScripts()
+    }
+
+    func refreshObsidianScripts() {
+        let root: URL
+        if persistsWorkspacePreference,
+           let stored = UserDefaults.standard.string(forKey: AppConstants.obsidianScriptsDirectoryDefaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !stored.isEmpty {
+            root = URL(fileURLWithPath: stored, isDirectory: true).standardizedFileURL
+        } else {
+            root = ScriptLibraryScanner.defaultObsidianScriptsDirectory()
+        }
+        teleprompterModel.obsidianScriptsDirectoryPath = root.path
+        teleprompterModel.availableScripts = ScriptLibraryScanner.scanScripts(in: root)
+    }
+
+    func loadObsidianScript(_ entry: ScriptLibraryScanner.ScriptFileEntry) {
+        do {
+            let markdown = try ScriptLibraryScanner.loadScriptMarkdown(from: entry.url)
+            teleprompterModel.rawMarkdown = markdown
+            teleprompterModel.activeScriptTitle = entry.title
+        } catch {
+            recorderModel.failWithMessage("读取 Obsidian 脚本失败：\(error.localizedDescription)")
+        }
+    }
+
+    func chooseObsidianScriptsDirectory() {
+        let panel = NSOpenPanel()
+        panel.title = "选择 Obsidian 脚本目录"
+        panel.prompt = "选择"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        if !teleprompterModel.obsidianScriptsDirectoryPath.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: teleprompterModel.obsidianScriptsDirectoryPath, isDirectory: true)
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if persistsWorkspacePreference {
+            UserDefaults.standard.set(url.standardizedFileURL.path, forKey: AppConstants.obsidianScriptsDirectoryDefaultsKey)
+        }
+        refreshObsidianScripts()
     }
 
     func syncTeleprompterHUD() {

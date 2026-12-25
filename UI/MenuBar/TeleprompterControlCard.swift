@@ -147,11 +147,36 @@ struct TeleprompterControlCard: View {
     private var scriptEditorSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("录制脚本（Markdown）")
+                Text(model.activeScriptTitle.map { "脚本：\($0)" } ?? "录制脚本（Markdown）")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer()
                 HStack(spacing: 6) {
+                    Menu {
+                        if model.availableScripts.isEmpty {
+                            Text("未在脚本目录找到 .md 文件")
+                        } else {
+                            ForEach(model.availableScripts.prefix(15)) { entry in
+                                Button(entry.folder.isEmpty ? entry.title : "\(entry.folder) / \(entry.title)") {
+                                    model.onSelectObsidianScript?(entry)
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("刷新脚本列表", systemImage: "arrow.clockwise") {
+                            model.onRefreshObsidianScripts?()
+                        }
+                        Button("选择 Obsidian 脚本目录…", systemImage: "folder") {
+                            model.onChooseObsidianScriptsDirectory?()
+                        }
+                    } label: {
+                        Label("Obsidian", systemImage: "book.pages")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .controlSize(.mini)
+
                     Button("放大编辑", systemImage: "arrow.up.left.and.arrow.down.right") {
                         isScriptSheetPresented = true
                     }

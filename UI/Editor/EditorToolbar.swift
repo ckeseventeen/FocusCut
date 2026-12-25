@@ -7,6 +7,8 @@ struct EditorToolbar: ToolbarContent {
     let onExport: () -> Void
     let onImport: (ImportedTrackRole) -> Void
     var onBackToProjects: (() -> Void)? = nil
+    var onOpenProposals: (() -> Void)? = nil
+    var pendingProposalCount: Int = 0
 
     var body: some ToolbarContent {
         if let onBackToProjects {
@@ -39,6 +41,15 @@ struct EditorToolbar: ToolbarContent {
                 }
             }
             .help("向当前工程添加或替换视频 / 音频 / 壁纸素材")
+
+            if let onOpenProposals {
+                Button(
+                    pendingProposalCount > 0 ? "AI 提案 (\(pendingProposalCount))" : "AI 提案",
+                    systemImage: "checklist",
+                    action: onOpenProposals
+                )
+                .help("审阅并勾选应用 Agent / scan-pii 生成的剪辑与打码提案")
+            }
 
             if model.loadState == .ready {
                 Button("AI 粗剪", systemImage: "sparkles") {

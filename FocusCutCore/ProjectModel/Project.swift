@@ -97,6 +97,10 @@ public struct Style: Codable, Equatable, Sendable {
     public var subtitlesBurnEnabled: Bool
     /// 是否在画面顶部绘制与成片时间同步的章节进度条（缺省 false）。
     public var chapterBarEnabled: Bool
+    /// 是否对摄像头人像施加轻量自然磨皮（仅平滑肤质不瘦脸，缺省 false）。
+    public var portraitBeautyEnabled: Bool
+    /// 人声说话时是否自动压低系统音 / BGM 配乐（缺省 false）。
+    public var autoDuckBgmEnabled: Bool
     /// 光标静止超过阈值后是否平滑淡出（缺省 true）。
     public var cursorIdleFadeEnabled: Bool
     /// 镜头推近时是否自动平滑缩小人像画中画以避让画面主体（缺省 true）。
@@ -121,6 +125,8 @@ public struct Style: Codable, Equatable, Sendable {
         systemAudioMuted: Bool = false,
         subtitlesBurnEnabled: Bool = false,
         chapterBarEnabled: Bool = false,
+        portraitBeautyEnabled: Bool = false,
+        autoDuckBgmEnabled: Bool = false,
         cursorIdleFadeEnabled: Bool = true,
         portraitShrinkOnZoom: Bool = true
     ) {
@@ -142,6 +148,8 @@ public struct Style: Codable, Equatable, Sendable {
         self.systemAudioMuted = systemAudioMuted
         self.subtitlesBurnEnabled = subtitlesBurnEnabled
         self.chapterBarEnabled = chapterBarEnabled
+        self.portraitBeautyEnabled = portraitBeautyEnabled
+        self.autoDuckBgmEnabled = autoDuckBgmEnabled
         self.cursorIdleFadeEnabled = cursorIdleFadeEnabled
         self.portraitShrinkOnZoom = portraitShrinkOnZoom
     }
@@ -151,7 +159,7 @@ public struct Style: Codable, Equatable, Sendable {
         case cursorEnabled, clickEffectEnabled, keystrokeOverlayEnabled
         case portraitCorner, portraitScale, portraitShape, portraitMirrored
         case micVolume, systemAudioVolume, micMuted, systemAudioMuted
-        case subtitlesBurnEnabled, chapterBarEnabled, cursorIdleFadeEnabled, portraitShrinkOnZoom
+        case subtitlesBurnEnabled, chapterBarEnabled, portraitBeautyEnabled, autoDuckBgmEnabled, cursorIdleFadeEnabled, portraitShrinkOnZoom
     }
 
     public init(from decoder: Decoder) throws {
@@ -174,6 +182,8 @@ public struct Style: Codable, Equatable, Sendable {
         systemAudioMuted = try container.decodeIfPresent(Bool.self, forKey: .systemAudioMuted) ?? false
         subtitlesBurnEnabled = try container.decodeIfPresent(Bool.self, forKey: .subtitlesBurnEnabled) ?? false
         chapterBarEnabled = try container.decodeIfPresent(Bool.self, forKey: .chapterBarEnabled) ?? false
+        portraitBeautyEnabled = try container.decodeIfPresent(Bool.self, forKey: .portraitBeautyEnabled) ?? false
+        autoDuckBgmEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoDuckBgmEnabled) ?? false
         cursorIdleFadeEnabled = try container.decodeIfPresent(Bool.self, forKey: .cursorIdleFadeEnabled) ?? true
         portraitShrinkOnZoom = try container.decodeIfPresent(Bool.self, forKey: .portraitShrinkOnZoom) ?? true
     }

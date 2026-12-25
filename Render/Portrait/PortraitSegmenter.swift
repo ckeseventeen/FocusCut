@@ -32,12 +32,13 @@ public enum PortraitSegmenter {
         )
     }
 
-    /// 对摄像头帧执行裁剪、可选水平镜像、背景虚化与外框裁剪（圆形 / 圆角矩形 / 直角矩形）。
+    /// 对摄像头帧执行裁剪、可选水平镜像、可选自然磨皮（不瘦脸）、背景虚化与外框裁剪（圆形 / 圆角矩形 / 直角矩形）。
     public static func renderPortrait(
         cameraImage: CGImage,
         mode: String,
         shape: String = "circle",
         mirrored: Bool = false,
+        beautyEnabled: Bool = false,
         quality: Quality,
         targetSize: CGSize,
         context: CIContext
@@ -51,6 +52,9 @@ public enum PortraitSegmenter {
             prepared = prepared
                 .transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: targetPx.width, ty: 0))
                 .cropped(to: CGRect(origin: .zero, size: targetPx))
+        }
+        if beautyEnabled {
+            prepared = applyNaturalSkinSmoothing(to: prepared)
         }
 
         let composited: CIImage
@@ -75,6 +79,22 @@ public enum PortraitSegmenter {
             return nil
         }
         return clipWithBorder(image: flatImage, size: targetPx, shape: shape)
+    }
+
+    /// 轻量自然磨皮与提亮（纯肤质平滑 + 微量健康气色提亮，不做任何几何瘦脸变形）。
+    private static func applyNaturalSkinSmoothing(to image: CIImage) -> CIImage {
+        let smoothed = image
+            .applyingFilter("CINoiseReduction", parameters: [
+                "inputNoiseLevel": 0.032,
+                "inputSharpness": 0.35
+            ])
+            .applyingFilter("CIColorControls", parameters: [
+                kCIInputBrightnessKey: 0.025,
+                kCIInputSaturationKey: 1.04,
+                kCIInputContrastKey: 1.01
+            ])
+            .cropped(to: image.extent)
+        return smoothed
     }
 
     private static func aspectFillCrop(_ image: CIImage, targetSize: CGSize) -> CIImage {

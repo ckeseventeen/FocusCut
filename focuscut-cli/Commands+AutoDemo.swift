@@ -186,6 +186,58 @@ extension Commands {
         }
     }
 
+    // MARK: - callout
+
+    static func callout(_ options: CLIOptions) throws -> Int32 {
+        let package = try package(from: options)
+        if options.has("clear") {
+            try package.saveCallouts([])
+            Output.printStatus("已清空工程 UI 高亮标注框")
+            try Output.printJSON([CalloutAnnotation]())
+            return 0
+        }
+        var existing = try package.loadCallouts()
+        if options.has("list") {
+            try Output.printJSON(existing)
+            return 0
+        }
+
+        let fromMs = try options.require("from-ms")
+        let toMs = try options.require("to-ms")
+        let xStr = try options.require("x")
+        let yStr = try options.require("y")
+        let wStr = try options.require("w")
+        let hStr = try options.require("h")
+        guard let startMs = Int64(fromMs), let endMs = Int64(toMs),
+              let x = Double(xStr), let y = Double(yStr),
+              let w = Double(wStr), let h = Double(hStr) else {
+            Output.printError("from-ms/to-ms/x/y/w/h 必须为合法数值")
+            return 2
+        }
+        let style = CalloutStyle(rawValue: options.optional("style") ?? "highlight_box") ?? .highlightBox
+        let item = CalloutAnnotation(
+            id: String(format: "callout_%04d", existing.count + 1),
+            sourceStartUs: max(0, startMs * 1_000),
+            sourceEndUs: max(0, endMs * 1_000),
+            x: x,
+            y: y,
+            width: w,
+            height: h,
+            style: style,
+            text: options.optional("text") ?? "",
+            colorHex: options.optional("color") ?? "#38BDF8"
+        )
+        guard item.isValid else {
+            Output.printError("标注框时间或归一化坐标越界，请检查 0 <= x,y <= 1 且 x+w <= 1, y+h <= 1")
+            return 2
+        }
+        existing.append(item)
+        try package.saveCallouts(existing)
+        try Output.printJSON(item)
+        Output.printStatus("已添加 UI 高亮标注框：\(item.id)（共 \(existing.count) 个）")
+        return 0
+    }
+
     private static func defaultAutoDemoPackagePath(title: String) -> String {
         let slug = title.trimmingCharacters(in: .whitespacesAndNewlines)
             .components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<> "))
