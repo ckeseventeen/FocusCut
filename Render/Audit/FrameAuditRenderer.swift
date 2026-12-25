@@ -39,10 +39,10 @@ public enum FrameAuditRenderer {
             }
             : nil
 
-        let size = CGSize(width: 1280, height: 720)
-        let screenCG = await extractTrackFrame(package: package, project: project, type: .macScreen, sourceUs: sourceUs)
-        let iosCG = await extractTrackFrame(package: package, project: project, type: .iosScreen, sourceUs: sourceUs)
-        let camCG = await extractTrackFrame(package: package, project: project, type: .camera, sourceUs: sourceUs)
+        let size = auditFrameSize(for: project, runOCR: runOCR)
+        let screenCG = await extractTrackFrame(package: package, project: project, type: .macScreen, sourceUs: sourceUs, maxSize: size)
+        let iosCG = await extractTrackFrame(package: package, project: project, type: .iosScreen, sourceUs: sourceUs, maxSize: size)
+        let camCG = await extractTrackFrame(package: package, project: project, type: .camera, sourceUs: sourceUs, maxSize: size)
         let wallpaperCG = MediaTrackImageLoader.loadCustomWallpaper(for: project.style, in: package)
         let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
@@ -118,7 +118,7 @@ public enum FrameAuditRenderer {
         var screenFrames: [CGImage?] = []
         screenFrames.reserveCapacity(sampleTimes.count)
         for sampleUs in sampleTimes {
-            screenFrames.append(await extractTrackFrame(package: package, project: project, type: .macScreen, sourceUs: sampleUs))
+            screenFrames.append(await extractTrackFrame(package: package, project: project, type: .macScreen, sourceUs: sampleUs, maxSize: CGSize(width: 1280, height: 720)))
         }
         let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
@@ -270,7 +270,24 @@ public enum FrameAuditRenderer {
         return Timeline(segments: [Segment(id: "seg_0001", sourceStartUs: 0, sourceEndUs: project.sourceDurationUs, status: .keep, layout: .macWithPip)])
     }
 
-    private static func extractTrackFrame(package: ProjectPackage, project: Project, type: TrackType, sourceUs: Int64) async -> CGImage? {
+    private static func auditFrameSize(for project: Project, runOCR: Bool) -> CGSize {
+        let baseW = CGFloat(max(1, project.canvas.width))
+        let baseH = CGFloat(max(1, project.canvas.height))
+        let maxW: CGFloat = runOCR ? 2560 : 1280
+        let maxH: CGFloat = runOCR ? 1440 : 720
+        let scale = min(1.0, min(maxW / baseW, maxH / baseH))
+        let width = max(2, Int((baseW * scale).rounded()) & ~1)
+        let height = max(2, Int((baseH * scale).rounded()) & ~1)
+        return CGSize(width: width, height: height)
+    }
+
+    private static func extractTrackFrame(
+        package: ProjectPackage,
+        project: Project,
+        type: TrackType,
+        sourceUs: Int64,
+        maxSize: CGSize
+    ) async -> CGImage? {
         guard let track = project.tracks.first(where: { $0.type == type }) else { return nil }
         if MediaTrackImageLoader.isImageTrack(track) {
             return MediaTrackImageLoader.loadCGImage(relativePath: track.file, in: package)
@@ -280,7 +297,7 @@ public enum FrameAuditRenderer {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 1280, height: 720)
+        generator.maximumSize = maxSize
         let time = CMTime(value: max(0, sourceUs - track.startOffsetUs), timescale: 1_000_000)
         return (try? await generator.image(at: time))?.image
     }
@@ -289,6 +306,8 @@ public enum FrameAuditRenderer {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.usesLanguageCorrection = true
+        request.minimumTextHeight = 0.0
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         try handler.perform([request])
         return (request.results ?? []).compactMap { obs in
