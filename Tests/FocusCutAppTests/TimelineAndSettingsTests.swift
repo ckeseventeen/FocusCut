@@ -1,4 +1,5 @@
 import Foundation
+import os
 import CoreGraphics
 import CoreImage
 import ImageIO
@@ -269,12 +270,14 @@ struct TimelineAndSettingsTests {
         ])
 
         let gifURL = ws.appendingPathComponent("out.gif")
-        var progressCalls = 0
+        let progressCalls = OSAllocatedUnfairLock(initialState: 0)
         let count = try await GIFExporter.exportGIF(
             package: pkg, project: project, timeline: timeline, events: [], outputURL: gifURL, maxWidth: 320, fps: 10
-        ) { _, _, _ in progressCalls += 1 }
+        ) { _, _, _ in
+            progressCalls.withLock { $0 += 1 }
+        }
         #expect(count == 10)
-        #expect(progressCalls <= 5)
+        #expect(progressCalls.withLock { $0 } <= 5)
 
         let src = try #require(CGImageSourceCreateWithURL(gifURL as CFURL, nil))
         let frame = try #require(CGImageSourceCreateImageAtIndex(src, 0, nil))
