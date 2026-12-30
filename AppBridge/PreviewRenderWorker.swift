@@ -13,6 +13,7 @@ struct PreviewRenderRequest: Sendable {
     let sourceUs: Int64
     let events: [MouseEvent]
     let smoothedCursorSamples: [CursorSample]
+    let cursorIndex: CursorSmoother.CursorEventIndex
     let outputSize: CGSize
     let transcript: Transcript
 
@@ -23,6 +24,7 @@ struct PreviewRenderRequest: Sendable {
         sourceUs: Int64,
         events: [MouseEvent],
         smoothedCursorSamples: [CursorSample],
+        cursorIndex: CursorSmoother.CursorEventIndex? = nil,
         outputSize: CGSize,
         transcript: Transcript = Transcript(language: "zh", model: "", words: [])
     ) {
@@ -32,38 +34,57 @@ struct PreviewRenderRequest: Sendable {
         self.sourceUs = sourceUs
         self.events = events
         self.smoothedCursorSamples = smoothedCursorSamples
+        self.cursorIndex = cursorIndex ?? CursorSmoother.buildIndex(from: events, precomputedSamples: smoothedCursorSamples)
         self.outputSize = outputSize
         self.transcript = transcript
     }
 }
 
-/// 后台预览渲染工作线程（复用 `AVAssetImageGenerator`、`CIContext`、`FrameBackdropCache`、打码配置与字幕表，避免阻塞主线程）。
+/// 后台预览渲染工作线程（带 epoch 防串图重入、并发解帧、inode 文件戳缓存与 LRU 图片上限）。
 actor PreviewRenderWorker {
 
+    private struct FileStamp: Equatable {
+        let mtime: Date?
+        let size: Int64?
+        let inode: UInt64?
+
+        var isMissing: Bool { mtime == nil && size == nil && inode == nil }
+    }
+
     private static let logger = Logger(subsystem: "local.focuscut.app", category: "PreviewRenderWorker")
+    private static let maxStaticImageCacheCount = 12
 
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let backdropCache = FrameBackdropCache()
+    private var cacheEpoch: UInt64 = 0
     private var cachedRootPath: String?
     private var assets: [String: AVURLAsset] = [:]
     private var generators: [String: AVAssetImageGenerator] = [:]
-    private var staticImages: [String: CGImage] = [:]
-    private var cachedRedactionsStamp: (mtime: Date?, size: Int64?)?
+    private var staticImages: [String: (stamp: FileStamp, image: CGImage)] = [:]
+    private var staticImageOrder: [String] = []
+    private var cachedRedactionsStamp: FileStamp?
     private var cachedRedactions: [RedactionRegion] = []
-    private var cachedCalloutsStamp: (mtime: Date?, size: Int64?)?
+    private var cachedCalloutsStamp: FileStamp?
     private var cachedCallouts: [CalloutAnnotation] = []
     private var cachedSubtitleTranscript: Transcript?
     private var cachedSubtitleTimeline: Timeline?
     private var cachedSubtitleCues: [SubtitleCue] = []
     private var cachedChapterTranscript: Transcript?
     private var cachedChapterTimeline: Timeline?
+    private var cachedChapterScriptStamp: FileStamp?
+    private var cachedChapterTelemetryStamp: FileStamp?
     private var cachedChapters: [VideoChapter] = []
 
     func resetCache() {
+        cacheEpoch &+= 1
+        for generator in generators.values {
+            generator.cancelAllCGImageGeneration()
+        }
         cachedRootPath = nil
         assets.removeAll()
         generators.removeAll()
         staticImages.removeAll()
+        staticImageOrder.removeAll()
         cachedRedactionsStamp = nil
         cachedRedactions = []
         cachedCalloutsStamp = nil
@@ -73,33 +94,34 @@ actor PreviewRenderWorker {
         cachedSubtitleCues = []
         cachedChapterTranscript = nil
         cachedChapterTimeline = nil
+        cachedChapterScriptStamp = nil
+        cachedChapterTelemetryStamp = nil
         cachedChapters = []
     }
 
     func render(_ request: PreviewRenderRequest) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
         if cachedRootPath != request.package.root.path {
             resetCache()
             cachedRootPath = request.package.root.path
         }
+        let epoch = cacheEpoch
 
-        let screenCG = await extractVisualFrame(
-            package: request.package,
-            project: request.project,
-            type: .macScreen,
-            sourceUs: request.sourceUs
+        async let screenTask = extractVisualFrame(
+            package: request.package, project: request.project,
+            type: .macScreen, sourceUs: request.sourceUs, epoch: epoch
         )
-        let iosCG = await extractVisualFrame(
-            package: request.package,
-            project: request.project,
-            type: .iosScreen,
-            sourceUs: request.sourceUs
+        async let iosTask = extractVisualFrame(
+            package: request.package, project: request.project,
+            type: .iosScreen, sourceUs: request.sourceUs, epoch: epoch
         )
-        let camCG = await extractVisualFrame(
-            package: request.package,
-            project: request.project,
-            type: .camera,
-            sourceUs: request.sourceUs
+        async let camTask = extractVisualFrame(
+            package: request.package, project: request.project,
+            type: .camera, sourceUs: request.sourceUs, epoch: epoch
         )
+        let (screenCG, iosCG, camCG) = await (screenTask, iosTask, camTask)
+        guard !Task.isCancelled, epoch == cacheEpoch else { return nil }
+
         let wallpaperCG = loadCustomWallpaper(for: request.project.style, in: request.package)
         let redactions = loadCachedRedactions(in: request.package)
         let callouts = loadCachedCallouts(in: request.package)
@@ -110,57 +132,37 @@ actor PreviewRenderWorker {
             )?.text
             : nil
         let chapters: [VideoChapter] = request.project.style.chapterBarEnabled
-            ? loadCachedChapters(
-                package: request.package,
-                timeline: request.timeline,
-                transcript: request.transcript
-            )
+            ? loadCachedChapters(package: request.package, timeline: request.timeline, transcript: request.transcript)
             : []
 
         return FrameCanvasRenderer.renderFrame(
-            sourceUs: request.sourceUs,
-            outputSize: request.outputSize,
-            project: request.project,
-            timeline: request.timeline,
-            screenImage: screenCG,
-            iosImage: iosCG,
-            cameraImage: camCG,
-            wallpaperImage: wallpaperCG,
-            events: request.events,
-            smoothedCursorSamples: request.smoothedCursorSamples,
-            portraitQuality: .preview,
-            context: ciContext,
-            backdropCache: backdropCache,
-            redactions: redactions,
-            callouts: callouts,
-            subtitleText: subtitleText,
-            chapters: chapters
+            sourceUs: request.sourceUs, outputSize: request.outputSize, project: request.project,
+            timeline: request.timeline, screenImage: screenCG, iosImage: iosCG, cameraImage: camCG,
+            wallpaperImage: wallpaperCG, events: request.events,
+            smoothedCursorSamples: request.smoothedCursorSamples, cursorIndex: request.cursorIndex,
+            portraitQuality: .preview, context: ciContext, backdropCache: backdropCache,
+            redactions: redactions, callouts: callouts, subtitleText: subtitleText, chapters: chapters
         )
     }
 
     private func extractVisualFrame(
-        package: ProjectPackage,
-        project: Project,
-        type: TrackType,
-        sourceUs: Int64
+        package: ProjectPackage, project: Project, type: TrackType, sourceUs: Int64, epoch: UInt64
     ) async -> CGImage? {
-        guard let track = project.tracks.first(where: { $0.type == type }) else {
+        guard !Task.isCancelled, epoch == cacheEpoch,
+              let track = project.tracks.first(where: { $0.type == type }) else {
             return nil
         }
-
         if MediaTrackImageLoader.isImageTrack(track) {
             return cachedStaticImage(relativePath: track.file, in: package)
         }
-
-        guard MediaTrackImageLoader.isVideoTrack(track) else {
-            return nil
-        }
+        guard MediaTrackImageLoader.isVideoTrack(track) else { return nil }
 
         let url = package.trackURL(track)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
 
+        let genKey = "\(type.rawValue):\(url.path)"
         let generator: AVAssetImageGenerator
-        if let existing = generators[url.path] {
+        if let existing = generators[genKey] {
             generator = existing
         } else {
             let asset: AVURLAsset
@@ -174,13 +176,11 @@ actor PreviewRenderWorker {
             let created = AVAssetImageGenerator(asset: asset)
             created.appliesPreferredTrackTransform = true
             created.maximumSize = CGSize(width: 1280, height: 720)
-            generators[url.path] = created
+            generators[genKey] = created
             generator = created
         }
 
-        if type == .camera && sourceUs < track.startOffsetUs {
-            return nil
-        }
+        if type == .camera && sourceUs < track.startOffsetUs { return nil }
         let mediaUs = max(0, sourceUs - track.startOffsetUs)
         let tolerance = (type == .camera && mediaUs < 2_000_000)
             ? CMTime.zero
@@ -188,20 +188,27 @@ actor PreviewRenderWorker {
         generator.requestedTimeToleranceBefore = tolerance
         generator.requestedTimeToleranceAfter = tolerance
         let time = CMTime(value: mediaUs, timescale: 1_000_000)
-        return await withCheckedContinuation { continuation in
+
+        guard !Task.isCancelled, epoch == cacheEpoch else { return nil }
+        let image: CGImage? = await withCheckedContinuation { continuation in
             let completion = Self.makeImageCompletion(continuation)
             generator.generateCGImageAsynchronously(for: time, completionHandler: completion)
         }
+        guard !Task.isCancelled, epoch == cacheEpoch else { return nil }
+        return image
     }
 
-    private func fileStamp(at url: URL) -> (mtime: Date?, size: Int64?)? {
+    private func fileStamp(at url: URL) -> FileStamp? {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: url.path) else { return (nil, nil) }
+        guard fm.fileExists(atPath: url.path) else {
+            return FileStamp(mtime: nil, size: nil, inode: nil)
+        }
         do {
             let attrs = try fm.attributesOfItem(atPath: url.path)
-            return (
-                attrs[.modificationDate] as? Date,
-                (attrs[.size] as? NSNumber)?.int64Value
+            return FileStamp(
+                mtime: attrs[.modificationDate] as? Date,
+                size: (attrs[.size] as? NSNumber)?.int64Value,
+                inode: (attrs[.systemFileNumber] as? NSNumber)?.uint64Value
             )
         } catch {
             Self.logger.error("读取 \(url.lastPathComponent, privacy: .public) 属性失败：\(error.localizedDescription, privacy: .public)")
@@ -211,22 +218,20 @@ actor PreviewRenderWorker {
 
     private func loadCachedRedactions(in package: ProjectPackage) -> [RedactionRegion] {
         guard let stamp = fileStamp(at: package.redactionsJSON) else { return cachedRedactions }
-        if stamp.mtime == nil && stamp.size == nil {
+        if stamp.isMissing {
             cachedRedactionsStamp = stamp
             cachedRedactions = []
             return []
         }
-        if let cachedStamp = cachedRedactionsStamp,
-           cachedStamp.mtime == stamp.mtime,
-           cachedStamp.size == stamp.size {
-            return cachedRedactions
-        }
+        if cachedRedactionsStamp == stamp { return cachedRedactions }
         do {
             let loaded = try package.loadRedactions()
             cachedRedactionsStamp = stamp
             cachedRedactions = loaded
             return loaded
         } catch {
+            // 记录失败文件戳，避免损坏文件以 30fps 持续读盘并刷屏日志。
+            cachedRedactionsStamp = stamp
             Self.logger.error("解析 redactions.json 失败：\(error.localizedDescription, privacy: .public)")
             return cachedRedactions
         }
@@ -234,22 +239,19 @@ actor PreviewRenderWorker {
 
     private func loadCachedCallouts(in package: ProjectPackage) -> [CalloutAnnotation] {
         guard let stamp = fileStamp(at: package.calloutsJSON) else { return cachedCallouts }
-        if stamp.mtime == nil && stamp.size == nil {
+        if stamp.isMissing {
             cachedCalloutsStamp = stamp
             cachedCallouts = []
             return []
         }
-        if let cachedStamp = cachedCalloutsStamp,
-           cachedStamp.mtime == stamp.mtime,
-           cachedStamp.size == stamp.size {
-            return cachedCallouts
-        }
+        if cachedCalloutsStamp == stamp { return cachedCallouts }
         do {
             let loaded = try package.loadCallouts()
             cachedCalloutsStamp = stamp
             cachedCallouts = loaded
             return loaded
         } catch {
+            cachedCalloutsStamp = stamp
             Self.logger.error("解析 callouts.json 失败：\(error.localizedDescription, privacy: .public)")
             return cachedCallouts
         }
@@ -267,11 +269,15 @@ actor PreviewRenderWorker {
     }
 
     private func loadCachedChapters(
-        package: ProjectPackage,
-        timeline: Timeline,
-        transcript: Transcript
+        package: ProjectPackage, timeline: Timeline, transcript: Transcript
     ) -> [VideoChapter] {
-        if cachedChapterTranscript == transcript && cachedChapterTimeline == timeline {
+        let scriptStamp = fileStamp(at: package.scriptJSON)
+        let telemetryStamp = fileStamp(at: package.prompterTelemetryJSON)
+        if let scriptStamp, let telemetryStamp,
+           cachedChapterTranscript == transcript,
+           cachedChapterTimeline == timeline,
+           cachedChapterScriptStamp == scriptStamp,
+           cachedChapterTelemetryStamp == telemetryStamp {
             return cachedChapters
         }
         let script: ScriptDocument?
@@ -289,13 +295,12 @@ actor PreviewRenderWorker {
             telemetry = nil
         }
         let generated = ChapterGenerator.generate(
-            timeline: timeline,
-            transcript: transcript,
-            script: script,
-            telemetry: telemetry
+            timeline: timeline, transcript: transcript, script: script, telemetry: telemetry
         )
         cachedChapterTranscript = transcript
         cachedChapterTimeline = timeline
+        cachedChapterScriptStamp = scriptStamp
+        cachedChapterTelemetryStamp = telemetryStamp
         cachedChapters = generated
         return generated
     }
@@ -308,13 +313,30 @@ actor PreviewRenderWorker {
     }
 
     private func cachedStaticImage(relativePath: String, in package: ProjectPackage) -> CGImage? {
-        if let cached = staticImages[relativePath] {
-            return cached
+        let fullURL = package.root.appendingPathComponent(relativePath).standardizedFileURL
+        let key = fullURL.path
+        let stamp = fileStamp(at: fullURL) ?? FileStamp(mtime: nil, size: nil, inode: nil)
+        if stamp.isMissing {
+            staticImages.removeValue(forKey: key)
+            staticImageOrder.removeAll { $0 == key }
+            return nil
+        }
+        if let cached = staticImages[key], cached.stamp == stamp {
+            staticImageOrder.removeAll { $0 == key }
+            staticImageOrder.append(key)
+            return cached.image
         }
         guard let loaded = MediaTrackImageLoader.loadCGImage(relativePath: relativePath, in: package) else {
             return nil
         }
-        staticImages[relativePath] = loaded
+        if staticImages[key] == nil && staticImages.count >= Self.maxStaticImageCacheCount,
+           let oldest = staticImageOrder.first {
+            staticImageOrder.removeFirst()
+            staticImages.removeValue(forKey: oldest)
+        }
+        staticImages[key] = (stamp: stamp, image: loaded)
+        staticImageOrder.removeAll { $0 == key }
+        staticImageOrder.append(key)
         return loaded
     }
 

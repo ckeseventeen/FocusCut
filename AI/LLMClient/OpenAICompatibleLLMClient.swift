@@ -183,12 +183,43 @@ public final class OpenAICompatibleLLMClient: LLMProvider {
     }
 
     private static func extractOuterJSONObject(_ text: String) -> String {
-        guard let start = text.firstIndex(of: "{"),
-              let end = text.lastIndex(of: "}"),
-              start <= end else {
-            return text
+        var inString = false
+        var escaped = false
+        var depth = 0
+        var startIndex: String.Index?
+        var firstBalanced: String?
+
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+            } else if ch == "\"" {
+                inString = true
+            } else if ch == "{" {
+                if depth == 0 { startIndex = idx }
+                depth += 1
+            } else if ch == "}", depth > 0 {
+                depth -= 1
+                if depth == 0, let start = startIndex {
+                    let candidate = String(text[start...idx])
+                    if firstBalanced == nil { firstBalanced = candidate }
+                    if let data = candidate.data(using: .utf8),
+                       (try? JSONSerialization.jsonObject(with: data)) is [String: Any] {
+                        return candidate
+                    }
+                    startIndex = nil
+                }
+            }
+            idx = text.index(after: idx)
         }
-        return String(text[start...end])
+        return firstBalanced ?? text
     }
 }
 
@@ -205,8 +236,9 @@ public enum RoughCutService {
         let transcript = try package.loadTranscript()
         let defaultLayout = Self.defaultLayout(for: project)
 
+        let timelineExisted = FileManager.default.fileExists(atPath: package.timelineJSON.path)
         let baseTimeline: Timeline
-        if FileManager.default.fileExists(atPath: package.timelineJSON.path) {
+        if timelineExisted {
             baseTimeline = try JSONDecoder().decode(Timeline.self, from: package.loadTimelineData())
         } else {
             baseTimeline = Timeline(segments: [
@@ -259,8 +291,17 @@ public enum RoughCutService {
                     throw error
                 }
                 lastError = error
-                currentInstructions = effectiveInstructions
-                    + "\n上次返回未通过校验，请修正后重新输出严格 JSON：\(error.localizedDescription)"
+                if let llmError = error as? LLMError {
+                    switch llmError {
+                    case .invalidResponse, .edlValidationFailed:
+                        currentInstructions = effectiveInstructions
+                            + "\n上次返回未通过校验，请修正后重新输出严格 JSON：\(error.localizedDescription)"
+                    case .networkFailed:
+                        try await Task.sleep(nanoseconds: UInt64(attempt + 1) * 300_000_000)
+                    case .missingAPIKey, .callLimitExceeded:
+                        throw error
+                    }
+                }
             }
         }
 
@@ -268,13 +309,16 @@ public enum RoughCutService {
             throw lastError ?? LLMError.invalidResponse("粗剪重试次数耗尽")
         }
 
-        let store = TimelineSnapshotStore(package: package)
+        let timelineChanged = !timelineExisted || finalResult.timeline != baseTimeline
         let transcriptChanged = finalResult.transcript != transcript
-        try store.commit(
-            finalResult.timeline,
-            sourceDurationUs: project.sourceDurationUs,
-            transcript: transcriptChanged ? finalResult.transcript : nil
-        )
+        if timelineChanged || transcriptChanged {
+            let store = TimelineSnapshotStore(package: package)
+            try store.commit(
+                finalResult.timeline,
+                sourceDurationUs: project.sourceDurationUs,
+                transcript: transcriptChanged ? finalResult.transcript : nil
+            )
+        }
 
         let cuts = finalResult.timeline.segments.filter { $0.status == .cut }.count
         return RoughCutReport(

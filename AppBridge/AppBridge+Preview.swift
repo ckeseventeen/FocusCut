@@ -140,6 +140,7 @@ extension AppRuntimeBridge {
             sourceUs: editorModel.playheadUs,
             events: editorModel.mouseEvents,
             smoothedCursorSamples: editorModel.smoothedCursorSamples,
+            cursorIndex: editorModel.cursorIndex,
             outputSize: CGSize(width: 960, height: 540),
             transcript: editorModel.transcript
         )
@@ -160,6 +161,10 @@ extension AppRuntimeBridge {
                 self.editorModel.updatePreviewFrameImage(rendered)
             }
         }
+    }
+
+    func latestSnapshotName(in package: ProjectPackage) -> String? {
+        try? TimelineSnapshotStore(package: package).listSnapshots().last?.lastPathComponent
     }
 
     func runTranscription() {
@@ -210,16 +215,15 @@ extension AppRuntimeBridge {
     private func runOfflineSilenceCut() {
         if let pkg = editingPackage {
             do {
+                let beforeSnap = latestSnapshotName(in: pkg)
                 let report = try RoughCutService.runOfflineSilenceCut(package: pkg)
                 let decoded = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
+                let snapshotCreated = latestSnapshotName(in: pkg) != beforeSnap
                 if decoded != editorModel.timeline {
-                    editorModel.replaceTimelineFromDisk(decoded)
-                    schedulePreviewRender()
-                }
-                if report.cutCount == 0 {
-                    editorModel.reportPipelineError(report.summary)
-                } else {
+                    editorModel.replaceTimelineFromDisk(decoded, snapshotCreated: snapshotCreated)
                     editorModel.clearPipelineMessage()
+                } else {
+                    editorModel.reportPipelineError(report.summary)
                 }
             } catch {
                 editorModel.reportPipelineError(error.localizedDescription)
@@ -236,8 +240,10 @@ extension AppRuntimeBridge {
         }
         do {
             let fm = FileManager.default
+            let beforeSnap = latestSnapshotName(in: pkg)
             let previousTimelineData = fm.fileExists(atPath: pkg.timelineJSON.path) ? (try? pkg.loadTimelineData()) : nil
             let report = try RoughCutService.runScriptAlignedRoughCut(package: pkg)
+            let snapshotCreated = latestSnapshotName(in: pkg) != beforeSnap
             var transcriptChanged = false
             if fm.fileExists(atPath: pkg.transcriptJSON.path) {
                 let transcript = try pkg.loadTranscript()
@@ -251,8 +257,7 @@ extension AppRuntimeBridge {
                 let timelineChanged = newTimelineData != previousTimelineData
                 if timelineChanged || transcriptChanged {
                     let decoded = try JSONDecoder().decode(Timeline.self, from: newTimelineData)
-                    editorModel.replaceTimelineFromDisk(decoded)
-                    schedulePreviewRender()
+                    editorModel.replaceTimelineFromDisk(decoded, snapshotCreated: snapshotCreated)
                 }
             }
             editorModel.reportPipelineError(report.summary)
@@ -280,13 +285,26 @@ extension AppRuntimeBridge {
                 if self.llmRoughCutGeneration == generation { self.llmRoughCutTask = nil }
             }
             do {
+                let fm = FileManager.default
+                let beforeSnap = self.latestSnapshotName(in: pkg)
                 _ = try await RoughCutService.runLLMRoughCut(package: pkg, provider: client)
                 guard !Task.isCancelled, self.llmRoughCutGeneration == generation else { return }
-                let decoded = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
+                let snapshotCreated = self.latestSnapshotName(in: pkg) != beforeSnap
                 let transcript = try pkg.loadTranscript()
-                self.editorModel.replaceTranscript(transcript)
-                self.editorModel.replaceTimelineFromDisk(decoded)
-                self.schedulePreviewRender()
+                let transcriptChanged = transcript != self.editorModel.transcript
+                if transcriptChanged {
+                    self.editorModel.replaceTranscript(transcript)
+                }
+                if fm.fileExists(atPath: pkg.timelineJSON.path) {
+                    let decoded = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
+                    if decoded != self.editorModel.timeline || snapshotCreated {
+                        self.editorModel.replaceTimelineFromDisk(decoded, snapshotCreated: snapshotCreated)
+                    } else if transcriptChanged {
+                        self.schedulePreviewRender()
+                    }
+                } else if transcriptChanged {
+                    self.schedulePreviewRender()
+                }
             } catch is CancellationError {
                 return
             } catch LLMError.missingAPIKey {

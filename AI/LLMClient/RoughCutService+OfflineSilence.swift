@@ -69,10 +69,11 @@ extension RoughCutService {
 
         let changed = !timelineExisted || timeline != baseTimeline
         if !changed {
+            let existingCuts = timeline.segments.filter { $0.status == .cut }.count
             return RoughCutReport(
                 mode: "offline_silence",
                 segmentCount: timeline.segments.count,
-                cutCount: 0,
+                cutCount: existingCuts,
                 zoomCount: timeline.zooms.count,
                 timelineDurationUs: timeline.timelineDurationUs,
                 summary: "未检测到超过 0.9 秒的长停顿，时间线保持不变"

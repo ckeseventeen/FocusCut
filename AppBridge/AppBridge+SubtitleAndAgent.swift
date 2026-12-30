@@ -9,11 +9,12 @@ extension AppRuntimeBridge {
     func runOfflineFillerCut() {
         if let pkg = editingPackage {
             do {
+                let beforeSnap = latestSnapshotName(in: pkg)
                 let report = try RoughCutService.runOfflineFillerCut(package: pkg)
                 let decoded = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
                 if decoded != editorModel.timeline {
-                    editorModel.replaceTimelineFromDisk(decoded)
-                    schedulePreviewRender()
+                    let snapshotCreated = latestSnapshotName(in: pkg) != beforeSnap
+                    editorModel.replaceTimelineFromDisk(decoded, snapshotCreated: snapshotCreated)
                 }
                 editorModel.reportPipelineError(report.summary)
             } catch {
@@ -123,6 +124,7 @@ extension AppRuntimeBridge {
             return .failure(NSError(domain: "FocusCut.Proposal", code: 1, userInfo: [NSLocalizedDescriptionKey: "当前未打开真实工程"]))
         }
         do {
+            let beforeSnap = latestSnapshotName(in: pkg)
             let receipt = try EditProposalEngine.submit(
                 filtered,
                 package: pkg,
@@ -134,12 +136,12 @@ extension AppRuntimeBridge {
                 try? FileManager.default.removeItem(atPath: receipt.storedPath)
             }
             let timeline = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
-            editorModel.replaceTimelineFromDisk(timeline)
+            let snapshotCreated = latestSnapshotName(in: pkg) != beforeSnap
             if FileManager.default.fileExists(atPath: pkg.transcriptJSON.path),
                let updatedTranscript = try? pkg.loadTranscript() {
                 editorModel.replaceTranscript(updatedTranscript)
             }
-            schedulePreviewRender()
+            editorModel.replaceTimelineFromDisk(timeline, snapshotCreated: snapshotCreated)
             refreshPendingProposals()
             return .success("已应用提案（\(receipt.proposalId)），预览与时间线已更新")
         } catch {

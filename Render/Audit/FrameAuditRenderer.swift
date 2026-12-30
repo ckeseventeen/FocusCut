@@ -25,28 +25,10 @@ public enum FrameAuditRenderer {
         let events = FileManager.default.fileExists(atPath: package.mouseEventsJSONL.path)
             ? try package.loadMouseEvents()
             : []
-        let redactions = try package.loadRedactions()
-        let callouts = try package.loadCallouts()
-        let needsTranscript = project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled
-        let loadedTranscript: Transcript? = (needsTranscript && FileManager.default.fileExists(atPath: package.transcriptJSON.path))
-            ? try package.loadTranscript()
-            : nil
-        let subtitleText: String? = project.style.subtitlesBurnEnabled
-            ? loadedTranscript.flatMap {
-                SubtitleGenerator.activeCue(
-                    atSourceUs: sourceUs,
-                    cues: SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues
-                )?.text
-            }
-            : nil
-        let chapters: [VideoChapter] = project.style.chapterBarEnabled
-            ? ChapterGenerator.generate(
-                timeline: timeline,
-                transcript: loadedTranscript,
-                script: try package.loadScript(),
-                telemetry: try package.loadPrompterTelemetry()
-            )
-            : []
+        let overlays = try ExportOverlayData.load(package: package, project: project, timeline: timeline)
+        let subtitleText: String? = overlays.subtitleCues.isEmpty
+            ? nil
+            : SubtitleGenerator.activeCue(atSourceUs: sourceUs, cues: overlays.subtitleCues)?.text
 
         let size = auditFrameSize(for: project, runOCR: runOCR)
         let screenCG = await extractTrackFrame(package: package, project: project, type: .macScreen, sourceUs: sourceUs, maxSize: size)
@@ -67,10 +49,10 @@ public enum FrameAuditRenderer {
             events: events,
             portraitQuality: .preview,
             context: ciContext,
-            redactions: redactions,
-            callouts: callouts,
+            redactions: overlays.redactions,
+            callouts: overlays.callouts,
             subtitleText: subtitleText,
-            chapters: chapters,
+            chapters: overlays.chapters,
             disableZoom: disableZoom
         ) else {
             throw VideoExportError.pixelBufferCreationFailed

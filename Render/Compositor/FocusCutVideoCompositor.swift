@@ -22,6 +22,7 @@ public final class FocusCutCompositionInstruction: NSObject, AVVideoCompositionI
     public let timeline: Timeline
     public let events: [MouseEvent]
     public let smoothedCursorSamples: [CursorSample]
+    public let cursorIndex: CursorSmoother.CursorEventIndex
     public let primaryScreenTrackID: CMPersistentTrackID
     public let iosScreenTrackID: CMPersistentTrackID?
     public let cameraTrackID: CMPersistentTrackID?
@@ -41,7 +42,9 @@ public final class FocusCutCompositionInstruction: NSObject, AVVideoCompositionI
         self.project = project
         self.timeline = timeline
         self.events = events
-        self.smoothedCursorSamples = CursorSmoother.smoothedSamples(from: events)
+        let index = CursorSmoother.buildIndex(from: events)
+        self.smoothedCursorSamples = index.samples
+        self.cursorIndex = index
         self.primaryScreenTrackID = primaryScreenTrackID
         self.iosScreenTrackID = iosScreenTrackID
         self.cameraTrackID = cameraTrackID
@@ -121,6 +124,7 @@ public final class FocusCutVideoCompositor: NSObject, AVVideoCompositing {
             cameraImage: cameraCG,
             events: instruction.events,
             smoothedCursorSamples: instruction.smoothedCursorSamples,
+            cursorIndex: instruction.cursorIndex,
             portraitQuality: .preview,
             context: ciContext
         )

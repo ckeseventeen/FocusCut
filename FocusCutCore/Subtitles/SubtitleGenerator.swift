@@ -32,8 +32,8 @@ public struct SubtitleCue: Codable, Equatable, Sendable, Identifiable {
 
     public let id: String
     public let index: Int
-    public let sourceStartUs: Int64
-    public let sourceEndUs: Int64
+    public var sourceStartUs: Int64
+    public var sourceEndUs: Int64
     public var outputStartUs: Int64
     public var outputEndUs: Int64
     public let text: String
@@ -118,6 +118,7 @@ public enum SubtitleGenerator {
         let keepSegments = timeline.segments
             .filter { $0.status == .keep && $0.range.isOrdered }
             .sorted { $0.sourceStartUs < $1.sourceStartUs }
+        let timelineEndUs = timeline.segments.map(\.sourceEndUs).max() ?? 0
 
         struct MappedWord {
             let wordIndex: Int
@@ -129,9 +130,16 @@ public enum SubtitleGenerator {
         }
 
         let indexedWords = transcript.words.enumerated()
-            .map { (wordIndex: $0.offset, word: $0.element, midpoint: $0.element.startUs + ($0.element.endUs - $0.element.startUs) / 2) }
+            .map { entry -> (wordIndex: Int, word: Word, wordStart: Int64, midpoint: Int64) in
+                let wordStart = max(0, entry.element.startUs)
+                let wordEnd = max(wordStart, entry.element.endUs)
+                let rawMid = wordStart + (wordEnd - wordStart) / 2
+                let midpoint = timelineEndUs > 0 ? min(timelineEndUs - 1, rawMid) : rawMid
+                return (wordIndex: entry.offset, word: entry.element, wordStart: wordStart, midpoint: midpoint)
+            }
             .sorted { lhs, rhs in
                 if lhs.midpoint != rhs.midpoint { return lhs.midpoint < rhs.midpoint }
+                if lhs.wordStart != rhs.wordStart { return lhs.wordStart < rhs.wordStart }
                 return lhs.wordIndex < rhs.wordIndex
             }
 
@@ -159,14 +167,19 @@ public enum SubtitleGenerator {
                 lowConfidenceCueCount += 1
             }
 
+            let cueSourceStart = bucket.map(\.clampedSourceStartUs).min() ?? first.clampedSourceStartUs
+            let cueSourceEnd = max(cueSourceStart + 1, bucket.map(\.clampedSourceEndUs).max() ?? last.clampedSourceEndUs)
+            let cueOutputStart = bucket.map(\.outputStartUs).min() ?? first.outputStartUs
+            let cueOutputEnd = max(cueOutputStart + 1, bucket.map(\.outputEndUs).max() ?? last.outputEndUs)
+
             let index = cues.count + 1
             cues.append(SubtitleCue(
                 id: String(format: "cue_%04d", index),
                 index: index,
-                sourceStartUs: first.clampedSourceStartUs,
-                sourceEndUs: max(first.clampedSourceStartUs + 1, last.clampedSourceEndUs),
-                outputStartUs: first.outputStartUs,
-                outputEndUs: max(first.outputStartUs + 1, last.outputEndUs),
+                sourceStartUs: cueSourceStart,
+                sourceEndUs: cueSourceEnd,
+                outputStartUs: cueOutputStart,
+                outputEndUs: cueOutputEnd,
                 text: joined,
                 wordIndices: bucket.map(\.wordIndex),
                 averageConfidence: avgConf,
@@ -242,8 +255,19 @@ public enum SubtitleGenerator {
             outputCursor += segment.range.durationUs
         }
 
-        // 确保相邻字幕单调不重叠（整数微秒计算）。
+        // 确保相邻字幕的源时间与输出时间均单调且不重叠（整数微秒计算）。
         for idx in 1..<max(cues.count, 1) where cues.count > 1 {
+            if cues[idx].sourceStartUs < cues[idx - 1].sourceStartUs {
+                cues[idx].sourceStartUs = cues[idx - 1].sourceStartUs
+                cues[idx].sourceEndUs = max(cues[idx].sourceStartUs + 1, cues[idx].sourceEndUs)
+            }
+            if cues[idx].sourceStartUs < cues[idx - 1].sourceEndUs {
+                cues[idx - 1].sourceEndUs = max(cues[idx - 1].sourceStartUs + 1, cues[idx].sourceStartUs)
+            }
+            if cues[idx].outputStartUs < cues[idx - 1].outputStartUs {
+                cues[idx].outputStartUs = cues[idx - 1].outputStartUs
+                cues[idx].outputEndUs = max(cues[idx].outputStartUs + 1, cues[idx].outputEndUs)
+            }
             if cues[idx].outputStartUs < cues[idx - 1].outputEndUs {
                 cues[idx - 1].outputEndUs = max(cues[idx - 1].outputStartUs + 1, cues[idx].outputStartUs)
                 if !cues[idx - 1].warnings.contains("overlap_adjusted") {
@@ -288,14 +312,12 @@ public enum SubtitleGenerator {
             }
         }
         guard candidate >= 0 else { return nil }
+        let anchorStartUs = cues[candidate].sourceStartUs
         var idx = candidate
-        while idx >= 0 {
+        while idx >= 0 && cues[idx].sourceStartUs == anchorStartUs {
             let cue = cues[idx]
             if sourceUs >= cue.sourceStartUs && sourceUs < cue.sourceEndUs {
                 return cue
-            }
-            if cue.sourceEndUs <= sourceUs {
-                break
             }
             idx -= 1
         }
