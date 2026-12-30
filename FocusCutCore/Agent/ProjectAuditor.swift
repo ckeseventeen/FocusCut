@@ -100,7 +100,11 @@ public enum ProjectAuditor {
            mic.file.lowercased().hasSuffix(".wav"),
            FileManager.default.fileExists(atPath: package.trackURL(mic).path),
            let wave = try? package.loadWave(for: mic) {
-            let spliceReport = AudioMeasurement.measureSplices(timeline: timeline, wave: wave)
+            let spliceReport = AudioMeasurement.measureSplices(
+                timeline: timeline,
+                wave: wave,
+                startOffsetUs: mic.startOffsetUs
+            )
             for cut in spliceReport.cuts where !cut.withinLimit {
                 findings.append(AuditFinding(
                     code: "splice_audio_jump",

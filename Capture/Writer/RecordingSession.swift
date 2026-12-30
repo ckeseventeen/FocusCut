@@ -76,9 +76,10 @@ public actor RecordingSession {
 
         var sources = ActiveSources()
         do {
+            let effectiveIncludeIOS = request.includeIOSScreen && request.configuration.captureIOSDeviceID != nil
             var selectedTypes = Set<TrackType>()
             if request.includeMacScreen { selectedTypes.insert(.macScreen) }
-            if request.includeIOSScreen { selectedTypes.insert(.iosScreen) }
+            if effectiveIncludeIOS { selectedTypes.insert(.iosScreen) }
             if request.includeCamera { selectedTypes.insert(.camera) }
             if request.includeMicrophone { selectedTypes.insert(.microphone) }
             guard !selectedTypes.isEmpty else { throw SessionError.noTracksSelected }
@@ -109,15 +110,15 @@ public actor RecordingSession {
                 try manager.createDirectory(at: dir, withIntermediateDirectories: true)
             }
 
-            let initialTracks = buildInitialTracks(request)
+            let initialTracks = buildInitialTracks(request, includeIOS: effectiveIncludeIOS)
             let formatter = ISO8601DateFormatter()
-            let hasScreenTrack = request.includeMacScreen || request.includeIOSScreen
+            let hasScreenTrack = request.includeMacScreen || effectiveIncludeIOS
             let initialStyle = request.initialStyle ?? Style(
                 wallpaper: "gradient_midnight",
                 paddingPx: 64,
                 cornerRadiusPx: 20,
                 portraitMode: request.includeCamera ? "blur_background" : "off",
-                iosBezelEnabled: request.includeIOSScreen,
+                iosBezelEnabled: effectiveIncludeIOS,
                 cursorEnabled: hasScreenTrack && request.configuration.hideSystemCursor,
                 clickEffectEnabled: hasScreenTrack && request.configuration.hideSystemCursor,
                 keystrokeOverlayEnabled: hasScreenTrack && request.configuration.recordKeystrokes && request.configuration.hideSystemCursor
@@ -147,7 +148,7 @@ public actor RecordingSession {
                 )
                 sources.screen = screen
             }
-            if request.includeIOSScreen, let iosID = request.configuration.captureIOSDeviceID {
+            if effectiveIncludeIOS, let iosID = request.configuration.captureIOSDeviceID {
                 let ios = IOSScreenCaptureSource(sessionStartHostUs: hostStart)
                 try await ios.start(
                     deviceID: iosID,
@@ -242,6 +243,8 @@ public actor RecordingSession {
         let package = context.package
         var project = context.project
 
+        // 先记录真实停录时刻，避免后续各轨 finishWriting 刷盘耗时虚增 sourceDurationUs。
+        let stopHostUs = CaptureClock.hostNowUs()
         let (offsets, stopError) = await stopAllSources(context.sources)
 
         project.state = .finalizing
@@ -252,9 +255,9 @@ public actor RecordingSession {
         }
 
         if let pausedAt = context.pauseStartHostUs {
-            context.accumulatedPauseUs += max(0, CaptureClock.hostNowUs() - pausedAt)
+            context.accumulatedPauseUs += max(0, stopHostUs - pausedAt)
         }
-        let elapsedUs = max(1_000_000, (CaptureClock.hostNowUs() - context.sessionStartHostUs) - context.accumulatedPauseUs)
+        let elapsedUs = max(1_000_000, (stopHostUs - context.sessionStartHostUs) - context.accumulatedPauseUs)
 
         for idx in project.tracks.indices {
             let tid = project.tracks[idx].id
@@ -330,12 +333,12 @@ public actor RecordingSession {
 
     // MARK: - 私有辅助
 
-    private func buildInitialTracks(_ request: RecordingRequest) -> [Track] {
+    private func buildInitialTracks(_ request: RecordingRequest, includeIOS: Bool) -> [Track] {
         var tracks: [Track] = []
         if request.includeMacScreen {
             tracks.append(Track(id: "t_mac", type: .macScreen, file: "media/mac_screen.mov", startOffsetUs: 0))
         }
-        if request.includeIOSScreen {
+        if includeIOS {
             tracks.append(Track(id: "t_ios", type: .iosScreen, device: "iOS Device", file: "media/ios_screen.mov", startOffsetUs: 0))
         }
         if request.includeCamera {

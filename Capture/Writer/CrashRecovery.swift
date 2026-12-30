@@ -41,7 +41,7 @@ public enum CrashRecovery {
         let previousState = project.state
 
         // 1. 修复可能未回填头部的 WAV 文件（例如进程被 kill -9 强杀）。
-        for track in project.tracks where track.file.hasSuffix(".wav") {
+        for track in project.tracks where track.file.lowercased().hasSuffix(".wav") {
             let url = package.trackURL(track)
             if FileManager.default.fileExists(atPath: url.path) {
                 try StreamingWaveWriter.repairHeaderIfNeeded(at: url)
@@ -130,7 +130,7 @@ public enum CrashRecovery {
     private static func measureSingleTrackDurationUs(in package: ProjectPackage, track: Track) async -> Int64? {
         let url = package.trackURL(track)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        if track.file.hasSuffix(".wav") {
+        if track.file.lowercased().hasSuffix(".wav") {
             guard let wave = try? package.loadWave(for: track), wave.frameCount > 0 else { return nil }
             return wave.durationUs
         }

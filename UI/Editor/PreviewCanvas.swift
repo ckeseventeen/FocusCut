@@ -96,7 +96,11 @@ struct PreviewCanvas: View {
                         isCutAtPlayhead: model.timeline.segments.first(where: { $0.range.contains(model.playheadUs) })?.status == .cut
                     )
                 } else if isCameraOnlyProject {
-                    cameraOnlyStage(in: canvas)
+                    CameraOnlyPreviewStage(
+                        canvas: canvas,
+                        paddingFraction: paddingFraction,
+                        cornerFraction: cornerFraction
+                    )
                 } else if model.currentLayout == .iosShowcase {
                     iosStage(in: canvas)
                 } else {
@@ -301,8 +305,7 @@ struct PreviewCanvas: View {
         return ZStack(alignment: .topLeading) {
             MockMacDesktopPreview()
 
-            if model.style.cursorEnabled,
-               let cursor = model.cursorState(atUs: model.playheadUs) {
+            if let cursor = model.cursorState(atUs: model.playheadUs), cursor.hasPointer {
                 let cx = CGFloat(cursor.x) * screenWidth
                 let cy = CGFloat(cursor.y) * screenHeight
 
@@ -314,11 +317,14 @@ struct PreviewCanvas: View {
                         .position(x: cx, y: cy)
                 }
 
-                Image(systemName: "cursorarrow")
-                    .font(.system(size: max(12, canvas.height * 0.042), weight: .semibold))
-                    .foregroundStyle(Color.white)
-                    .shadow(color: .black.opacity(0.65), radius: 2, y: 1)
-                    .position(x: cx, y: cy)
+                if model.style.cursorEnabled, cursor.opacity > 0.01 {
+                    Image(systemName: "cursorarrow")
+                        .font(.system(size: max(12, canvas.height * 0.042), weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .opacity(cursor.opacity)
+                        .shadow(color: .black.opacity(0.65), radius: 2, y: 1)
+                        .position(x: cx, y: cy)
+                }
             }
         }
         .frame(width: screenWidth, height: screenHeight)
@@ -337,20 +343,6 @@ struct PreviewCanvas: View {
         return MockIOSDevicePreview(showsBezel: showsBezel)
             .frame(width: max(0, canvas.width - inset * 2), height: max(0, canvas.height - inset * 2))
             .scaleEffect(zoom.scale, anchor: UnitPoint(x: zoom.target.x, y: zoom.target.y))
-    }
-
-    private func cameraOnlyStage(in canvas: CGSize) -> some View {
-        let inset = canvas.height * paddingFraction
-        let corner = canvas.height * cornerFraction
-        return ZStack {
-            LinearGradient(colors: [Color(hex: 0x1E293B), Color(hex: 0x0F172A)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: "person.crop.rectangle.fill")
-                .font(.system(size: max(24, canvas.height * 0.16)))
-                .foregroundStyle(Color.white.opacity(0.72))
-        }
-        .frame(width: max(0, canvas.width - inset * 2), height: max(0, canvas.height - inset * 2))
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .shadow(color: Color.black.opacity(0.45), radius: 14, y: 6)
     }
 
     // MARK: - 派生状态

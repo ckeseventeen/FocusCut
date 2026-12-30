@@ -192,26 +192,59 @@ extension EditorModel {
         return timeline.zooms.first(where: { $0.range.contains(playheadUs) })
     }
 
-    /// 手动订正单个识别词并原子写盘到 `transcript.json`。
+    /// 手动订正单个识别词并原子写盘到 `transcript.json`（纳入撤销栈并立即刷新字幕预览）。
     func renameWord(at index: Int, to rawText: String) {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard words.indices.contains(index), !trimmed.isEmpty else { return }
+        let existing = transcript.words[index]
+        guard trimmed != existing.text else { return }
+
+        let previous = transcript
         var updated = transcript
         updated.words[index] = Word(
             text: trimmed,
-            startUs: updated.words[index].startUs,
-            endUs: updated.words[index].endUs,
-            confidence: updated.words[index].confidence
+            startUs: existing.startUs,
+            endUs: existing.endUs,
+            confidence: existing.confidence
         )
-        if let package {
-            do {
-                try package.writeJSON(updated, to: package.transcriptJSON)
-            } catch {
-                pipelineMessage = "保存文稿修改失败：\(error.localizedDescription)"
-                return
-            }
+        if snapshotStore != nil {
+            guard persistTranscriptToDisk(updated) else { return }
+            undoJournal.append(.transcriptDisk(before: previous, after: updated))
+            redoJournal.removeAll()
+        } else {
+            undoJournal.append(.memory(Snapshot(timeline: timeline, style: style, transcript: previous)))
+            redoJournal.removeAll()
         }
         setTranscriptSilently(updated)
+        onPlayheadOrStyleChanged?()
+    }
+
+    func clampAndMoveZoom(id: String, toStartUs: Int64, in timeline: inout Timeline) {
+        guard let index = timeline.zooms.firstIndex(where: { $0.id == id }) else { return }
+        let zoom = timeline.zooms[index]
+        let duration = zoom.sourceEndUs - zoom.sourceStartUs
+        let fittingKeeps = timeline.segments.filter {
+            $0.status == .keep && $0.range.durationUs >= duration
+        }
+        let targetKeep = fittingKeeps.min(by: { lhs, rhs in
+            distanceToKeep(toStartUs, duration: duration, keep: lhs.range)
+                < distanceToKeep(toStartUs, duration: duration, keep: rhs.range)
+        })
+        let start: Int64
+        if let keep = targetKeep?.range {
+            start = min(max(keep.startUs, toStartUs), keep.endUs - duration)
+        } else {
+            start = min(max(0, toStartUs), max(0, project.sourceDurationUs - duration))
+        }
+        timeline.zooms[index].sourceStartUs = start
+        timeline.zooms[index].sourceEndUs = start + duration
+    }
+
+    private func distanceToKeep(_ startUs: Int64, duration: Int64, keep: TimeRange) -> Int64 {
+        let maxStart = keep.endUs - duration
+        if startUs < keep.startUs { return keep.startUs - startUs }
+        if startUs > maxStart { return startUs - maxStart }
+        return 0
     }
 
     // MARK: - 内部辅助

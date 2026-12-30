@@ -3,12 +3,13 @@ import CoreGraphics
 
 extension EditorModel {
 
-    /// 计算当前播放头位置对应的平滑光标、点击波纹和键盘快捷键角标。
+    /// 计算当前播放头位置对应的平滑光标、点击波纹、静止淡出和键盘快捷键角标。
     func cursorState(atUs us: Int64) -> CursorState? {
         CursorSmoother.state(
             atUs: us,
             events: mouseEvents,
-            precomputedSamples: smoothedCursorSamples
+            precomputedSamples: smoothedCursorSamples,
+            idleFadeEnabled: style.cursorIdleFadeEnabled
         )
     }
 
@@ -107,16 +108,15 @@ extension EditorModel {
             sourceDurationUs: project.sourceDurationUs,
             silences: silences,
             words: transcript.words,
-            minCutSilenceUs: AppConstants.autoCutMinSilenceUs
+            minCutSilenceUs: AppConstants.autoCutMinSilenceUs,
+            defaultLayout: defaultLayout,
+            baseTimeline: timeline
         )
-        let keepRanges = generated.segments.filter { $0.status == .keep }.map(\.range)
-        let preservedZooms = timeline.zooms.filter { z in keepRanges.contains { $0.contains(z.range) } }
-        let finalTimeline = Timeline(
-            schemaVersion: AppConstants.schemaVersion,
-            segments: generated.segments,
-            zooms: preservedZooms
-        )
-        commit(finalTimeline, style: nil)
+        if generated == timeline {
+            setPipelineMessageSilently("未检测到超过 0.9 秒的长停顿，时间线保持不变")
+            return
+        }
+        commit(generated, style: nil)
     }
 
     /// 触发 LLM 粗剪前的隐私确认提示（D11：调用 LLM 前明确告知将上传文稿全文并允许取消）。

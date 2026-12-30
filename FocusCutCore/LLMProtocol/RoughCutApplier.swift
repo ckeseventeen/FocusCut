@@ -87,8 +87,8 @@ public enum RoughCutApplier {
             guard s < e else { return nil }
             return (TimeRange(startUs: s, endUs: e), item.reason)
         }
-        let mergedCuts = mergeIntervals(clampedCuts)
-        let segments = buildSegments(
+        let mergedCuts = TimelineSegmentBuilder.mergeCutIntervals(clampedCuts)
+        let segments = TimelineSegmentBuilder.buildSegments(
             cuts: mergedCuts,
             baseKeepSegments: baseTimeline.segments.filter { $0.status == .keep && $0.range.isOrdered },
             sourceDurationUs: sourceDurationUs,
@@ -157,116 +157,5 @@ public enum RoughCutApplier {
 
         // 若无足够接近的静音段，采用严格不超过保留词硬边界的气口安全位置（D7）。
         return min(max(fallbackUs, effectiveRange.lowerBound), effectiveRange.upperBound)
-    }
-
-    private static func mergeIntervals(
-        _ raw: [(range: TimeRange, reason: String)]
-    ) -> [(range: TimeRange, reason: String)] {
-        let sorted = raw
-            .filter { $0.range.isOrdered }
-            .sorted { $0.range.startUs < $1.range.startUs }
-        guard let first = sorted.first else { return [] }
-
-        var merged = [first]
-        for item in sorted.dropFirst() {
-            let idx = merged.count - 1
-            if item.range.startUs <= merged[idx].range.endUs {
-                merged[idx] = (
-                    TimeRange(
-                        startUs: merged[idx].range.startUs,
-                        endUs: max(merged[idx].range.endUs, item.range.endUs)
-                    ),
-                    merged[idx].reason
-                )
-            } else {
-                merged.append(item)
-            }
-        }
-        return merged
-    }
-
-    private static func buildSegments(
-        cuts: [(range: TimeRange, reason: String)],
-        baseKeepSegments: [Segment],
-        sourceDurationUs: Int64,
-        defaultLayout: Layout
-    ) -> [Segment] {
-        var segments: [Segment] = []
-        var cursor: Int64 = 0
-        var seq = 1
-        let sortedBaseKeeps = baseKeepSegments.sorted { $0.sourceStartUs < $1.sourceStartUs }
-
-        func nextID() -> String {
-            defer { seq += 1 }
-            return String(format: "seg_%04d", seq)
-        }
-
-        func appendKeepRange(from rangeStart: Int64, to rangeEnd: Int64) {
-            guard rangeStart < rangeEnd else { return }
-            var subCursor = rangeStart
-            for base in sortedBaseKeeps {
-                guard base.sourceEndUs > subCursor, base.sourceStartUs < rangeEnd else { continue }
-                let overlapStart = max(subCursor, base.sourceStartUs)
-                let overlapEnd = min(rangeEnd, base.sourceEndUs)
-                if overlapStart > subCursor {
-                    segments.append(Segment(
-                        id: nextID(),
-                        sourceStartUs: subCursor,
-                        sourceEndUs: overlapStart,
-                        status: .keep,
-                        reason: "保留内容",
-                        layout: defaultLayout,
-                        audioFadeUs: AppConstants.audioCrossfadeUs
-                    ))
-                }
-                if overlapStart < overlapEnd {
-                    segments.append(Segment(
-                        id: nextID(),
-                        sourceStartUs: overlapStart,
-                        sourceEndUs: overlapEnd,
-                        status: .keep,
-                        reason: base.reason ?? "保留内容",
-                        layout: base.layout ?? defaultLayout,
-                        audioFadeUs: base.audioFadeUs ?? AppConstants.audioCrossfadeUs
-                    ))
-                    subCursor = overlapEnd
-                }
-            }
-            if subCursor < rangeEnd {
-                segments.append(Segment(
-                    id: nextID(),
-                    sourceStartUs: subCursor,
-                    sourceEndUs: rangeEnd,
-                    status: .keep,
-                    reason: segments.isEmpty ? "完整片段" : "保留内容",
-                    layout: defaultLayout,
-                    audioFadeUs: AppConstants.audioCrossfadeUs
-                ))
-            }
-        }
-
-        for cut in cuts {
-            let start = max(cursor, min(sourceDurationUs, cut.range.startUs))
-            let end = max(start, min(sourceDurationUs, cut.range.endUs))
-            guard start < end else { continue }
-            if start > cursor {
-                appendKeepRange(from: cursor, to: start)
-                cursor = start
-            }
-            segments.append(Segment(
-                id: nextID(),
-                sourceStartUs: start,
-                sourceEndUs: end,
-                status: .cut,
-                reason: cut.reason
-            ))
-            cursor = end
-        }
-
-        if cursor < sourceDurationUs {
-            appendKeepRange(from: cursor, to: sourceDurationUs)
-        }
-
-        return segments
     }
 }

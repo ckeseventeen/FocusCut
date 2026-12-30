@@ -108,7 +108,10 @@ struct EditorView: View {
         }
         .background(playShortcut)
         .task(id: isPlaying) {
-            model.onPlaybackChanged?(isPlaying, model.playheadUs)
+            if !isPlaying {
+                model.onPlaybackChanged?(false, model.playheadUs)
+                return
+            }
             await runPlaybackLoop()
         }
         .onChange(of: ObjectIdentifier(model)) { _, _ in
@@ -143,30 +146,45 @@ struct EditorView: View {
 
     private func runPlaybackLoop() async {
         guard isPlaying else { return }
-        let keepSegments = model.timeline.segments.filter { $0.status == .keep && $0.range.isOrdered }
-        guard let firstKeep = keepSegments.first, let lastKeep = keepSegments.last else {
+        let initialKeeps = model.timeline.segments.filter { $0.status == .keep && $0.range.isOrdered }
+        guard let initialFirst = initialKeeps.first, let initialLast = initialKeeps.last else {
             isPlaying = false
+            model.onPlaybackChanged?(false, model.playheadUs)
             return
         }
 
-        if model.playheadUs >= lastKeep.sourceEndUs - 33_333 {
-            model.playheadUs = firstKeep.sourceStartUs
+        if model.playheadUs >= initialLast.sourceEndUs - 33_333 {
+            model.playheadUs = initialFirst.sourceStartUs
         } else if let seg = model.timeline.segments.first(where: { $0.range.contains(model.playheadUs) }),
                   seg.status == .cut {
-            if let nextKeep = keepSegments.first(where: { $0.sourceStartUs >= seg.sourceEndUs }) {
+            if let nextKeep = initialKeeps.first(where: { $0.sourceStartUs >= seg.sourceEndUs }) {
                 model.playheadUs = nextKeep.sourceStartUs
             } else {
-                model.playheadUs = firstKeep.sourceStartUs
+                model.playheadUs = initialFirst.sourceStartUs
             }
         }
         model.onPlaybackChanged?(true, model.playheadUs)
 
-        let frameStepUs: Int64 = 33_333
+        let clock = ContinuousClock()
+        var lastTick = clock.now
         while isPlaying && !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(33))
             guard isPlaying && !Task.isCancelled else { break }
 
-            let nextUs = model.playheadUs + frameStepUs
+            let now = clock.now
+            let elapsed = lastTick.duration(to: now).components
+            lastTick = now
+            let rawDeltaUs = elapsed.seconds * 1_000_000 + elapsed.attoseconds / 1_000_000_000_000
+            let deltaUs = min(max(rawDeltaUs, 1_000), 200_000)
+
+            let keepSegments = model.timeline.segments.filter { $0.status == .keep && $0.range.isOrdered }
+            guard let firstKeep = keepSegments.first, let lastKeep = keepSegments.last else {
+                isPlaying = false
+                model.onPlaybackChanged?(false, model.playheadUs)
+                break
+            }
+
+            let nextUs = model.playheadUs + deltaUs
             if nextUs >= lastKeep.sourceEndUs || nextUs >= model.project.sourceDurationUs {
                 model.playheadUs = firstKeep.sourceStartUs
                 isPlaying = false

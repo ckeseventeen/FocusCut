@@ -250,4 +250,90 @@ struct RecorderAndLibraryTests {
         #expect(exportModel.supportsAudioLoudness)
         #expect(exportModel.estimatedBytes > 0)
     }
+
+    @Test("RoughCutService 离线去静音非破坏、LLM 剥离围栏并回传报错、renameWord 支持撤销与预览刷新")
+    func roughCutNonDestructiveLLMRetryAndEditorFixes() async throws {
+        let ws = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: ws) }
+        let pkg = ProjectPackage(root: ws.appendingPathComponent("audit.focuscut", isDirectory: true))
+        _ = try SampleGenerator.generate(at: pkg.root)
+
+        let project = try pkg.loadProject()
+        let baseTimeline = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
+        let transcript = Transcript(language: "zh", model: "test", words: [
+            Word(text: "原词", startUs: 3_250_000, endUs: 4_000_000, confidence: 0.95)
+        ])
+        try pkg.writeJSON(transcript, to: pkg.transcriptJSON)
+
+        // 离线去静音不应抹掉原有 seg_0002、iosShowcase 或 zooms
+        let silenceReport = try RoughCutService.runOfflineSilenceCut(package: pkg)
+        let afterSilence = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
+        #expect(afterSilence.zooms == baseTimeline.zooms)
+        #expect(afterSilence.segments.contains { $0.layout == .iosShowcase })
+        #expect(afterSilence.segments.contains { $0.status == .cut && $0.sourceStartUs == 3_250_000 })
+        #expect(silenceReport.mode == "offline_silence")
+
+        // Markdown 围栏剥离
+        let fenced = "```json\n{\"summary\":\"ok\",\"actions\":[]}\n```"
+        #expect(OpenAICompatibleLLMClient.stripMarkdownJSONFence(fenced) == "{\"summary\":\"ok\",\"actions\":[]}")
+
+        // LLM 重试回传上次错误且撤销可恢复文稿修正
+        actor CapturingProvider: LLMProvider {
+            var seen: [String] = []
+            func generateRoughCut(_ request: RoughCutRequest) async throws -> RoughCutSuggestion {
+                seen.append(request.instructions)
+                if seen.count == 1 {
+                    throw LLMError.invalidResponse("BAD_SCHEMA_MARKER")
+                }
+                return RoughCutSuggestion(actions: [.replaceText(wordIndex: 0, corrected: "新词")], summary: "ok")
+            }
+        }
+        let provider = CapturingProvider()
+        _ = try await RoughCutService.runLLMRoughCut(package: pkg, provider: provider)
+        let prompts = await provider.seen
+        #expect(prompts.count == 2)
+        #expect(prompts[1].contains("BAD_SCHEMA_MARKER"))
+        #expect(try pkg.loadTranscript().words[0].text == "新词")
+
+        // renameWord 触发预览刷新并纳入撤销/重做栈
+        let editor = EditorModel(project: project, timeline: afterSilence, transcript: try pkg.loadTranscript(), package: pkg)
+        var notifyCount = 0
+        editor.onPlayheadOrStyleChanged = { notifyCount += 1 }
+        editor.renameWord(at: 0, to: "再改")
+        #expect(notifyCount == 1)
+        #expect(try pkg.loadTranscript().words[0].text == "再改")
+        editor.undo()
+        #expect(editor.words[0].text == "新词")
+        #expect(try pkg.loadTranscript().words[0].text == "新词")
+        editor.redo()
+        #expect(editor.words[0].text == "再改")
+
+        // segmentIndex 按词中点匹配；cursorState 传递 cursorIdleFadeEnabled
+        #expect(editor.segmentIndex(containingWordAt: 0) == 1)
+        editor.style.cursorIdleFadeEnabled = true
+        let idleEvents = [MouseEvent(tUs: 0, type: .move, x: 0.2, y: 0.2)]
+        let fadedEditor = EditorModel(project: editor.projectWithCurrentStyle, timeline: afterSilence, transcript: editor.transcript, mouseEvents: idleEvents)
+        #expect((fadedEditor.cursorState(atUs: 5_000_000)?.opacity ?? 1.0) == 0.0)
+    }
+
+    @Test("RecordingSession: 仅有 includeIOSScreen 但无设备 ID 时拒绝启动而不写幽灵轨道")
+    func recordingSessionRejectsMissingIOSDeviceID() async throws {
+        let ws = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: ws) }
+        let session = RecordingSession()
+        let req = RecordingRequest(
+            packageRoot: ws.appendingPathComponent("no-ios.focuscut"),
+            configuration: CaptureConfiguration(),
+            includeMacScreen: false,
+            includeIOSScreen: true,
+            includeCamera: false,
+            includeMicrophone: false
+        )
+        do {
+            _ = try await session.start(req) {}
+            Issue.record("预期抛出 noTracksSelected")
+        } catch RecordingSession.SessionError.noTracksSelected {
+            // 符合预期
+        }
+    }
 }

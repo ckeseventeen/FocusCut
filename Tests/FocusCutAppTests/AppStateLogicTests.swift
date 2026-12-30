@@ -276,12 +276,13 @@ struct AppStateLogicTests {
         #expect(!model.canUndo)
     }
 
-    @Test("EditorModel: 内存去静音遵循 autoCutMinSilenceUs (900ms)，不误切 500ms 短停顿；纯 iOS 工程恢复段用 iosShowcase")
+    @Test("EditorModel: 内存去静音遵循 autoCutMinSilenceUs (900ms)，不误切 500ms 短停顿且保留既有剪辑；纯 iOS 工程恢复段用 iosShowcase")
     func editorOfflineThresholdAndIOSRestoreLayout() {
         let model = Fixtures.editor()
-        // SampleSpec 静音仅 500ms/600ms，均小于 900ms，不应切出新 cut 段
+        let beforeTimeline = model.timeline
+        // SampleSpec 静音仅 500ms/600ms，均小于 900ms，应保留原有 seg_0002 剪辑与 seg_0003 iosShowcase 布局
         model.applyOfflineSilenceCutInMemory()
-        #expect(model.timeline.segments.allSatisfy { $0.status == .keep })
+        #expect(model.timeline == beforeTimeline)
 
         // 纯 iOS 工程恢复 cut 段应赋予 .iosShowcase
         var iosProject = SampleSpec.project

@@ -153,63 +153,13 @@ public enum IdleGapDetector {
             ))
         }
 
-        let sortedCuts = cuts.sorted { $0.range.startUs < $1.range.startUs }
-        var mergedCuts: [(range: TimeRange, reason: String)] = []
-        for item in sortedCuts {
-            guard item.range.isOrdered else { continue }
-            if let last = mergedCuts.last, item.range.startUs <= last.range.endUs {
-                mergedCuts[mergedCuts.count - 1] = (
-                    TimeRange(startUs: last.range.startUs, endUs: max(last.range.endUs, item.range.endUs)),
-                    last.reason
-                )
-            } else {
-                mergedCuts.append(item)
-            }
-        }
-
-        var segments: [Segment] = []
-        var cursor: Int64 = 0
-        var seq = 1
-        func nextID() -> String {
-            defer { seq += 1 }
-            return String(format: "seg_%04d", seq)
-        }
-
-        for cut in mergedCuts {
-            let s = max(cursor, min(sourceDurationUs, cut.range.startUs))
-            let e = max(s, min(sourceDurationUs, cut.range.endUs))
-            guard s < e else { continue }
-            if s > cursor {
-                segments.append(Segment(
-                    id: nextID(),
-                    sourceStartUs: cursor,
-                    sourceEndUs: s,
-                    status: .keep,
-                    reason: "保留片段",
-                    layout: defaultLayout,
-                    audioFadeUs: AppConstants.audioCrossfadeUs
-                ))
-            }
-            segments.append(Segment(
-                id: nextID(),
-                sourceStartUs: s,
-                sourceEndUs: e,
-                status: .cut,
-                reason: cut.reason
-            ))
-            cursor = e
-        }
-        if cursor < sourceDurationUs {
-            segments.append(Segment(
-                id: nextID(),
-                sourceStartUs: cursor,
-                sourceEndUs: sourceDurationUs,
-                status: .keep,
-                reason: segments.isEmpty ? "完整片段" : "保留片段",
-                layout: defaultLayout,
-                audioFadeUs: AppConstants.audioCrossfadeUs
-            ))
-        }
+        let mergedCuts = TimelineSegmentBuilder.mergeCutIntervals(cuts)
+        let segments = TimelineSegmentBuilder.buildSegments(
+            cuts: mergedCuts,
+            baseKeepSegments: baseTimeline.segments.filter { $0.status == .keep && $0.range.isOrdered },
+            sourceDurationUs: sourceDurationUs,
+            defaultLayout: defaultLayout
+        )
 
         let keepRanges = segments.filter { $0.status == .keep }.map(\.range)
         let preservedZooms = baseTimeline.zooms.filter { zoom in

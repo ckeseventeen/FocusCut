@@ -212,10 +212,12 @@ extension AppRuntimeBridge {
             do {
                 let report = try RoughCutService.runOfflineSilenceCut(package: pkg)
                 let decoded = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
-                editorModel.replaceTimelineFromDisk(decoded)
-                schedulePreviewRender()
+                if decoded != editorModel.timeline {
+                    editorModel.replaceTimelineFromDisk(decoded)
+                    schedulePreviewRender()
+                }
                 if report.cutCount == 0 {
-                    editorModel.reportPipelineError("未检测到超过 0.9 秒的长停顿，时间线保持不变")
+                    editorModel.reportPipelineError(report.summary)
                 } else {
                     editorModel.clearPipelineMessage()
                 }
@@ -236,15 +238,18 @@ extension AppRuntimeBridge {
             let fm = FileManager.default
             let previousTimelineData = fm.fileExists(atPath: pkg.timelineJSON.path) ? (try? pkg.loadTimelineData()) : nil
             let report = try RoughCutService.runScriptAlignedRoughCut(package: pkg)
+            var transcriptChanged = false
             if fm.fileExists(atPath: pkg.transcriptJSON.path) {
                 let transcript = try pkg.loadTranscript()
                 if transcript != editorModel.transcript {
                     editorModel.replaceTranscript(transcript)
+                    transcriptChanged = true
                 }
             }
             if fm.fileExists(atPath: pkg.timelineJSON.path) {
                 let newTimelineData = try pkg.loadTimelineData()
-                if newTimelineData != previousTimelineData {
+                let timelineChanged = newTimelineData != previousTimelineData
+                if timelineChanged || transcriptChanged {
                     let decoded = try JSONDecoder().decode(Timeline.self, from: newTimelineData)
                     editorModel.replaceTimelineFromDisk(decoded)
                     schedulePreviewRender()

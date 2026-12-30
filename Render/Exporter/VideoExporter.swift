@@ -83,6 +83,23 @@ public enum VideoExporter {
         }
 
         try ExportService.validateOutputURL(outputURL, package: package)
+        let redactions = try package.loadRedactions()
+        let callouts = try package.loadCallouts()
+        let needsTranscript = project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled
+        let loadedTranscript: Transcript? = (needsTranscript && FileManager.default.fileExists(atPath: package.transcriptJSON.path))
+            ? try package.loadTranscript()
+            : nil
+        let subtitleCues: [SubtitleCue] = project.style.subtitlesBurnEnabled
+            ? (loadedTranscript.map { SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues } ?? [])
+            : []
+        let chapters: [VideoChapter] = project.style.chapterBarEnabled
+            ? ChapterGenerator.generate(
+                timeline: timeline,
+                transcript: loadedTranscript,
+                script: try package.loadScript(),
+                telemetry: try package.loadPrompterTelemetry()
+            )
+            : []
         let manager = FileManager.default
         try manager.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let temporaryURL = ExportFileTransaction.temporaryURL(for: outputURL)
@@ -172,22 +189,6 @@ public enum VideoExporter {
         let ciContext = CIContext(options: [.useSoftwareRenderer: false])
         let backdropCache = FrameBackdropCache()
         let smoothedCursor = CursorSmoother.smoothedSamples(from: events)
-        let redactions = (try? package.loadRedactions()) ?? []
-        let callouts = (try? package.loadCallouts()) ?? []
-        let loadedTranscript = (project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled)
-            ? (try? package.loadTranscript())
-            : nil
-        let subtitleCues: [SubtitleCue] = project.style.subtitlesBurnEnabled
-            ? (loadedTranscript.map { SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues } ?? [])
-            : []
-        let chapters: [VideoChapter] = project.style.chapterBarEnabled
-            ? ChapterGenerator.generate(
-                timeline: timeline,
-                transcript: loadedTranscript,
-                script: try? package.loadScript(),
-                telemetry: try? package.loadPrompterTelemetry()
-            )
-            : []
         let clock = FrameClock(fps: config.fps)
         let outputSize = CGSize(width: config.width, height: config.height)
         let exportStartedAt = Date()

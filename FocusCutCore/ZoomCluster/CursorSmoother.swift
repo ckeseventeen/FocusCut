@@ -23,19 +23,23 @@ public struct CursorState: Equatable, Sendable {
     public let activeKeystroke: String?
     /// 光标不透明度（`0...1`），启用静止淡出且长时间无动作时平滑衰减到 `0`。
     public let opacity: Double
+    /// 是否存在真实鼠标指针采样点（纯键盘录屏时为 `false`，但仍可展示 `activeKeystroke`）。
+    public let hasPointer: Bool
 
     public init(
         x: Double,
         y: Double,
         clickRippleProgress: Double?,
         activeKeystroke: String?,
-        opacity: Double = 1.0
+        opacity: Double = 1.0,
+        hasPointer: Bool = true
     ) {
         self.x = x
         self.y = y
         self.clickRippleProgress = clickRippleProgress
         self.activeKeystroke = activeKeystroke
         self.opacity = opacity
+        self.hasPointer = hasPointer
     }
 }
 
@@ -111,16 +115,14 @@ public enum CursorSmoother {
         precomputedSamples: [CursorSample]? = nil,
         idleFadeEnabled: Bool = false
     ) -> CursorState? {
-        let samples = precomputedSamples ?? smoothedSamples(from: events)
-        guard !samples.isEmpty else { return nil }
-
-        let (cx, cy) = interpolatePosition(atUs: us, samples: samples)
-
         // 点击波纹：查找距离当前时间最近、位于 [tClick, tClick + cursorClickRippleDurationUs] 的 leftDown。
         var ripple: Double?
+        var latestClickTime: Int64 = -1
         for event in events where event.type == .leftDown {
             let elapsed = us - event.tUs
-            if elapsed >= 0 && elapsed <= AppConstants.cursorClickRippleDurationUs {
+            if elapsed >= 0 && elapsed <= AppConstants.cursorClickRippleDurationUs,
+               event.tUs >= latestClickTime {
+                latestClickTime = event.tUs
                 ripple = Double(elapsed) / Double(AppConstants.cursorClickRippleDurationUs)
             }
         }
@@ -138,6 +140,20 @@ public enum CursorSmoother {
             }
         }
 
+        let samples = precomputedSamples ?? smoothedSamples(from: events)
+        guard !samples.isEmpty else {
+            guard keystroke != nil || ripple != nil else { return nil }
+            return CursorState(
+                x: 0.5,
+                y: 0.5,
+                clickRippleProgress: ripple,
+                activeKeystroke: keystroke,
+                opacity: 0.0,
+                hasPointer: false
+            )
+        }
+
+        let (cx, cy) = interpolatePosition(atUs: us, samples: samples)
         let opacity = idleFadeEnabled
             ? computeIdleOpacity(atUs: us, events: events, samples: samples)
             : 1.0
@@ -147,7 +163,8 @@ public enum CursorSmoother {
             y: cy,
             clickRippleProgress: ripple,
             activeKeystroke: keystroke,
-            opacity: opacity
+            opacity: opacity,
+            hasPointer: true
         )
     }
 

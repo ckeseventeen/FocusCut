@@ -134,7 +134,11 @@ enum Commands {
         }
 
         let wave = try package.loadWave(for: mic)
-        let report = AudioMeasurement.measureSplices(timeline: timeline, wave: wave)
+        let report = AudioMeasurement.measureSplices(
+            timeline: timeline,
+            wave: wave,
+            startOffsetUs: mic.startOffsetUs
+        )
         try Output.printJSON(report)
 
         if report.hasFailure {

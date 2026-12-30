@@ -16,12 +16,14 @@ final class EditorModel {
     struct Snapshot: Equatable {
         let timeline: Timeline
         let style: Style
+        let transcript: Transcript
     }
 
     enum UndoRecord: Equatable {
         case memory(Snapshot)
         case timelineDisk
         case styleDisk(before: Style, after: Style)
+        case transcriptDisk(before: Transcript, after: Transcript)
     }
 
     struct PreviewZoom: Equatable {
@@ -140,7 +142,9 @@ final class EditorModel {
 
     func segmentIndex(containingWordAt index: Int) -> Int? {
         guard words.indices.contains(index) else { return nil }
-        return timeline.segments.firstIndex { $0.range.contains(words[index].startUs) }
+        let word = words[index]
+        let midpoint = word.startUs + max(0, word.endUs - word.startUs) / 2
+        return timeline.segments.firstIndex { $0.range.contains(midpoint) }
     }
 
     func isWordCut(_ index: Int) -> Bool {
@@ -276,34 +280,6 @@ final class EditorModel {
         if timeline.zooms[index].sourceStartUs != oldStart {
             onPlayheadOrStyleChanged?()
         }
-    }
-
-    private func clampAndMoveZoom(id: String, toStartUs: Int64, in timeline: inout Timeline) {
-        guard let index = timeline.zooms.firstIndex(where: { $0.id == id }) else { return }
-        let zoom = timeline.zooms[index]
-        let duration = zoom.sourceEndUs - zoom.sourceStartUs
-        let fittingKeeps = timeline.segments.filter {
-            $0.status == .keep && $0.range.durationUs >= duration
-        }
-        let targetKeep = fittingKeeps.min(by: { lhs, rhs in
-            distanceToKeep(toStartUs, duration: duration, keep: lhs.range)
-                < distanceToKeep(toStartUs, duration: duration, keep: rhs.range)
-        })
-        let start: Int64
-        if let keep = targetKeep?.range {
-            start = min(max(keep.startUs, toStartUs), keep.endUs - duration)
-        } else {
-            start = min(max(0, toStartUs), max(0, project.sourceDurationUs - duration))
-        }
-        timeline.zooms[index].sourceStartUs = start
-        timeline.zooms[index].sourceEndUs = start + duration
-    }
-
-    private func distanceToKeep(_ startUs: Int64, duration: Int64, keep: TimeRange) -> Int64 {
-        let maxStart = keep.endUs - duration
-        if startUs < keep.startUs { return keep.startUs - startUs }
-        if startUs > maxStart { return startUs - maxStart }
-        return 0
     }
 
     func commitZoomDrag(from originalTimeline: Timeline) {

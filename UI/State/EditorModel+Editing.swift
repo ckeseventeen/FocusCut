@@ -14,6 +14,7 @@ extension EditorModel {
                 _ = undoJournal.popLast()
                 redoJournal.append(.timelineDisk)
                 timeline = restored.timeline
+                reloadTranscriptFromDiskIfPresent()
             } catch {
                 pipelineMessage = "撤销时间线失败：\(error.localizedDescription)"
                 return
@@ -23,11 +24,17 @@ extension EditorModel {
             _ = undoJournal.popLast()
             redoJournal.append(.styleDisk(before: before, after: after))
             style = before
+        case .transcriptDisk(let before, let after):
+            guard persistTranscriptToDisk(before) else { return }
+            _ = undoJournal.popLast()
+            redoJournal.append(.transcriptDisk(before: before, after: after))
+            setTranscriptSilently(before)
         case .memory(let snapshot):
             _ = undoJournal.popLast()
-            redoJournal.append(.memory(Snapshot(timeline: timeline, style: style)))
+            redoJournal.append(.memory(Snapshot(timeline: timeline, style: style, transcript: transcript)))
             timeline = snapshot.timeline
             style = snapshot.style
+            setTranscriptSilently(snapshot.transcript)
         }
         validationErrors = []
         onPlayheadOrStyleChanged?()
@@ -43,6 +50,7 @@ extension EditorModel {
                 _ = redoJournal.popLast()
                 undoJournal.append(.timelineDisk)
                 timeline = restored.timeline
+                reloadTranscriptFromDiskIfPresent()
             } catch {
                 pipelineMessage = "重做时间线失败：\(error.localizedDescription)"
                 return
@@ -52,11 +60,17 @@ extension EditorModel {
             _ = redoJournal.popLast()
             undoJournal.append(.styleDisk(before: before, after: after))
             style = after
+        case .transcriptDisk(let before, let after):
+            guard persistTranscriptToDisk(after) else { return }
+            _ = redoJournal.popLast()
+            undoJournal.append(.transcriptDisk(before: before, after: after))
+            setTranscriptSilently(after)
         case .memory(let snapshot):
             _ = redoJournal.popLast()
-            undoJournal.append(.memory(Snapshot(timeline: timeline, style: style)))
+            undoJournal.append(.memory(Snapshot(timeline: timeline, style: style, transcript: transcript)))
             timeline = snapshot.timeline
             style = snapshot.style
+            setTranscriptSilently(snapshot.transcript)
         }
         validationErrors = []
         onPlayheadOrStyleChanged?()
@@ -114,7 +128,7 @@ extension EditorModel {
                 style = newStyle
             }
         } else {
-            undoJournal.append(.memory(Snapshot(timeline: timeline, style: style)))
+            undoJournal.append(.memory(Snapshot(timeline: timeline, style: style, transcript: transcript)))
             redoJournal.removeAll()
             timeline = candidateTimeline
             if let newStyle = candidateStyle {
@@ -135,6 +149,28 @@ extension EditorModel {
         } catch {
             pipelineMessage = "保存样式失败：\(error.localizedDescription)"
             return false
+        }
+    }
+
+    func persistTranscriptToDisk(_ newTranscript: Transcript) -> Bool {
+        guard let package else { return true }
+        do {
+            try package.writeJSON(newTranscript, to: package.transcriptJSON)
+            return true
+        } catch {
+            pipelineMessage = "保存文稿修改失败：\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    private func reloadTranscriptFromDiskIfPresent() {
+        guard let package, FileManager.default.fileExists(atPath: package.transcriptJSON.path) else {
+            return
+        }
+        do {
+            setTranscriptSilently(try package.loadTranscript())
+        } catch {
+            pipelineMessage = "重新加载文稿失败：\(error.localizedDescription)"
         }
     }
 

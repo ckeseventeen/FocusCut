@@ -122,9 +122,18 @@ public enum SubtitleGenerator {
         struct MappedWord {
             let wordIndex: Int
             let word: Word
+            let clampedSourceStartUs: Int64
+            let clampedSourceEndUs: Int64
             let outputStartUs: Int64
             let outputEndUs: Int64
         }
+
+        let indexedWords = transcript.words.enumerated()
+            .map { (wordIndex: $0.offset, word: $0.element, midpoint: $0.element.startUs + ($0.element.endUs - $0.element.startUs) / 2) }
+            .sorted { lhs, rhs in
+                if lhs.midpoint != rhs.midpoint { return lhs.midpoint < rhs.midpoint }
+                return lhs.wordIndex < rhs.wordIndex
+            }
 
         var cues: [SubtitleCue] = []
         var strippedFillerCount = 0
@@ -154,8 +163,8 @@ public enum SubtitleGenerator {
             cues.append(SubtitleCue(
                 id: String(format: "cue_%04d", index),
                 index: index,
-                sourceStartUs: first.word.startUs,
-                sourceEndUs: max(first.word.startUs + 1, last.word.endUs),
+                sourceStartUs: first.clampedSourceStartUs,
+                sourceEndUs: max(first.clampedSourceStartUs + 1, last.clampedSourceEndUs),
                 outputStartUs: first.outputStartUs,
                 outputEndUs: max(first.outputStartUs + 1, last.outputEndUs),
                 text: joined,
@@ -165,13 +174,20 @@ public enum SubtitleGenerator {
             ))
         }
 
+        var wordCursor = 0
         for segment in keepSegments {
+            while wordCursor < indexedWords.count && indexedWords[wordCursor].midpoint < segment.sourceStartUs {
+                wordCursor += 1
+            }
+
             var bucket: [MappedWord] = []
             var previousKeptWord: Word?
 
-            for (wordIndex, word) in transcript.words.enumerated() {
-                let midpoint = word.startUs + (word.endUs - word.startUs) / 2
-                guard segment.range.contains(midpoint) else { continue }
+            while wordCursor < indexedWords.count && indexedWords[wordCursor].midpoint < segment.sourceEndUs {
+                let entry = indexedWords[wordCursor]
+                wordCursor += 1
+                let wordIndex = entry.wordIndex
+                let word = entry.word
 
                 if options.stripCertainFillers && FillerWordDetector.isCertainFiller(word.text) {
                     strippedFillerCount += 1
@@ -191,6 +207,8 @@ public enum SubtitleGenerator {
                 let mapped = MappedWord(
                     wordIndex: wordIndex,
                     word: word,
+                    clampedSourceStartUs: clampedStart,
+                    clampedSourceEndUs: clampedEnd,
                     outputStartUs: outStart,
                     outputEndUs: outEnd
                 )
@@ -254,9 +272,34 @@ public enum SubtitleGenerator {
         }.joined(separator: "\n")
     }
 
-    /// 检索给定源时间命中的字幕（供预览与 MP4 烧录复用）。
+    /// 检索给定源时间命中的字幕（二分查找，供预览与 MP4/GIF 烧录复用）。
     public static func activeCue(atSourceUs sourceUs: Int64, cues: [SubtitleCue]) -> SubtitleCue? {
-        cues.first { sourceUs >= $0.sourceStartUs && sourceUs < $0.sourceEndUs }
+        guard !cues.isEmpty else { return nil }
+        var low = 0
+        var high = cues.count - 1
+        var candidate = -1
+        while low <= high {
+            let mid = low + (high - low) / 2
+            if cues[mid].sourceStartUs <= sourceUs {
+                candidate = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        guard candidate >= 0 else { return nil }
+        var idx = candidate
+        while idx >= 0 {
+            let cue = cues[idx]
+            if sourceUs >= cue.sourceStartUs && sourceUs < cue.sourceEndUs {
+                return cue
+            }
+            if cue.sourceEndUs <= sourceUs {
+                break
+            }
+            idx -= 1
+        }
+        return nil
     }
 
     /// 格式化 `HH:MM:SS,mmm`。

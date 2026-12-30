@@ -27,6 +27,23 @@ public enum GIFExporter {
         }
 
         try ExportService.validateOutputURL(outputURL, package: package)
+        let redactions = try package.loadRedactions()
+        let callouts = try package.loadCallouts()
+        let needsTranscript = project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled
+        let loadedTranscript: Transcript? = (needsTranscript && FileManager.default.fileExists(atPath: package.transcriptJSON.path))
+            ? try package.loadTranscript()
+            : nil
+        let subtitleCues: [SubtitleCue] = project.style.subtitlesBurnEnabled
+            ? (loadedTranscript.map { SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues } ?? [])
+            : []
+        let chapters: [VideoChapter] = project.style.chapterBarEnabled
+            ? ChapterGenerator.generate(
+                timeline: timeline,
+                transcript: loadedTranscript,
+                script: try package.loadScript(),
+                telemetry: try package.loadPrompterTelemetry()
+            )
+            : []
         try FileManager.default.createDirectory(
             at: outputURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -94,6 +111,9 @@ public enum GIFExporter {
                     let screenCG = try screenCursor?.image(atSourceUs: sourceUs, context: ciContext) ?? staticScreen
                     let iosCG = try iosCursor?.image(atSourceUs: sourceUs, context: ciContext) ?? staticIOS
                     let cameraCG = try cameraCursor?.image(atSourceUs: sourceUs, context: ciContext) ?? staticCamera
+                    let activeSubtitle = subtitleCues.isEmpty
+                        ? nil
+                        : SubtitleGenerator.activeCue(atSourceUs: sourceUs, cues: subtitleCues)?.text
 
                     if let rendered = FrameCanvasRenderer.renderFrame(
                         sourceUs: sourceUs,
@@ -108,11 +128,17 @@ public enum GIFExporter {
                         smoothedCursorSamples: smoothedCursor,
                         portraitQuality: .preview,
                         context: ciContext,
-                        backdropCache: backdropCache
+                        backdropCache: backdropCache,
+                        redactions: redactions,
+                        callouts: callouts,
+                        subtitleText: activeSubtitle,
+                        chapters: chapters
                     ) {
                         CGImageDestinationAddImage(destination, rendered, frameProperties as CFDictionary)
                         frameCount += 1
-                        onProgress?(outUs, totalOutUs, 0)
+                        if frameCount == 1 || frameCount % 5 == 0 {
+                            onProgress?(outUs, totalOutUs, 0)
+                        }
                     }
                 }
                 timelineUs += segment.range.durationUs

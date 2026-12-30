@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 import Testing
@@ -234,5 +235,110 @@ struct TimelineAndSettingsTests {
         let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
         CGImageDestinationAddImage(dest, image, nil)
         #expect(CGImageDestinationFinalize(dest))
+    }
+
+    @Test("GIF 导出应用隐私打码与烧录字幕；MP4 导出遇到损坏 redactions.json 直接拒绝")
+    func gifRedactionAndVideoExporterStrictRedactions() async throws {
+        let ws = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: ws) }
+        let pkg = ProjectPackage(root: ws.appendingPathComponent("privacy.focuscut", isDirectory: true))
+        for dir in [pkg.mediaDirectory, pkg.dataDirectory, pkg.historyDirectory, pkg.derivedDirectory] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        try writeSolidPNG(at: pkg.mediaDirectory.appendingPathComponent("screen.png"), width: 320, height: 180, r: 1, g: 0, b: 0)
+        var project = SampleSpec.project
+        project.sourceDurationUs = 1_000_000
+        project.style.paddingPx = 0
+        project.style.cornerRadiusPx = 0
+        project.style.portraitMode = "off"
+        project.style.cursorEnabled = false
+        project.style.clickEffectEnabled = true
+        project.style.subtitlesBurnEnabled = true
+        project.tracks = [Track(id: "t_mac", type: .macScreen, file: "media/screen.png", startOffsetUs: 0)]
+        let timeline = Timeline(segments: [
+            Segment(id: "seg_0001", sourceStartUs: 0, sourceEndUs: 1_000_000, status: .keep, layout: .macWithPip)
+        ])
+        let transcript = Transcript(language: "zh", model: "test", words: [
+            Word(text: "字幕验证", startUs: 0, endUs: 900_000, confidence: 0.99)
+        ])
+        try pkg.writeJSON(project, to: pkg.projectJSON)
+        try pkg.writeJSON(timeline, to: pkg.timelineJSON)
+        try pkg.writeJSON(transcript, to: pkg.transcriptJSON)
+        try pkg.saveRedactions([
+            RedactionRegion(id: "r1", sourceStartUs: 0, sourceEndUs: 1_000_000, x: 0.3, y: 0.3, width: 0.4, height: 0.4, style: .solid)
+        ])
+
+        let gifURL = ws.appendingPathComponent("out.gif")
+        var progressCalls = 0
+        let count = try await GIFExporter.exportGIF(
+            package: pkg, project: project, timeline: timeline, events: [], outputURL: gifURL, maxWidth: 320, fps: 10
+        ) { _, _, _ in progressCalls += 1 }
+        #expect(count == 10)
+        #expect(progressCalls <= 5)
+
+        let src = try #require(CGImageSourceCreateWithURL(gifURL as CFURL, nil))
+        let frame = try #require(CGImageSourceCreateImageAtIndex(src, 0, nil))
+        let pixel = centerPixelRGB(in: frame)
+        #expect(pixel.r < 80 && pixel.g < 80 && pixel.b < 80)
+
+        // 损坏 redactions.json 时 VideoExporter 必须报错中止，不能静默导出裸画面
+        try Data("{corrupt".utf8).write(to: pkg.redactionsJSON)
+        await #expect(throws: Error.self) {
+            _ = try await VideoExporter.exportMP4(
+                package: pkg,
+                project: project,
+                timeline: timeline,
+                events: [],
+                config: VideoExportConfig(width: 320, height: 180, fps: 10, useHEVC: false, portraitQuality: .preview),
+                outputURL: ws.appendingPathComponent("leak.mp4")
+            )
+        }
+    }
+
+    @Test("FrameAuditRenderer 空音频切点不越界；关闭光标时点击波纹仍可渲染")
+    func cutPreviewEmptyAudioAndDecoupledRipple() throws {
+        let ws = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: ws) }
+        let pkg = ProjectPackage(root: ws.appendingPathComponent("empty-wav.focuscut", isDirectory: true))
+        for dir in [pkg.mediaDirectory, pkg.dataDirectory, pkg.historyDirectory, pkg.derivedDirectory] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let silent = PCMWaveFile(sampleRate: 48_000, channels: 1, bitsPerSample: 24, samples: [Int32](repeating: 0, count: 48_000))
+        try silent.encoded().write(to: pkg.mediaDirectory.appendingPathComponent("mic.wav"))
+        var project = SampleSpec.project
+        project.sourceDurationUs = 3_000_000
+        project.tracks = [Track(id: "t_mic", type: .microphone, file: "media/mic.wav", startOffsetUs: 0)]
+        let timeline = Timeline(segments: [
+            Segment(id: "s1", sourceStartUs: 0, sourceEndUs: 1_000_000, status: .keep, layout: .macWithPip),
+            Segment(id: "s2", sourceStartUs: 1_000_000, sourceEndUs: 2_000_000, status: .cut),
+            Segment(id: "s3", sourceStartUs: 2_000_000, sourceEndUs: 3_000_000, status: .keep, layout: .macWithPip)
+        ])
+        try pkg.writeJSON(project, to: pkg.projectJSON)
+        try pkg.writeJSON(timeline, to: pkg.timelineJSON)
+        let outWAV = ws.appendingPathComponent("preview.wav")
+        _ = try FrameAuditRenderer.exportCutPreviewWAV(package: pkg, cutIndex: 0, outputURL: outWAV)
+        #expect(FileManager.default.fileExists(atPath: outWAV.path))
+
+        // 关闭 cursorEnabled 但开启 clickEffectEnabled，画布在点击时刻应与无点击时刻不同
+        var fxProject = SampleSpec.project
+        fxProject.style.cursorEnabled = false
+        fxProject.style.clickEffectEnabled = true
+        fxProject.style.portraitMode = "off"
+        let ci = CIContext()
+        let baseImg = try #require(FrameCanvasRenderer.renderFrame(sourceUs: 1_000_000, outputSize: CGSize(width: 240, height: 135), project: fxProject, timeline: SampleSpec.timeline, screenImage: nil, events: [], context: ci))
+        let rippleImg = try #require(FrameCanvasRenderer.renderFrame(sourceUs: 1_050_000, outputSize: CGSize(width: 240, height: 135), project: fxProject, timeline: SampleSpec.timeline, screenImage: nil, events: [MouseEvent(tUs: 1_000_000, type: .leftDown, x: 0.5, y: 0.5)], context: ci))
+        let baseData = baseImg.dataProvider?.data as Data?
+        let rippleData = rippleImg.dataProvider?.data as Data?
+        #expect(baseData != nil && baseData != rippleData)
+    }
+
+    private func centerPixelRGB(in image: CGImage) -> (r: UInt8, g: UInt8, b: UInt8) {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let ctx = CGContext(
+            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.draw(image, in: CGRect(x: -image.width / 2, y: -image.height / 2, width: image.width, height: image.height))
+        return (pixel[0], pixel[1], pixel[2])
     }
 }

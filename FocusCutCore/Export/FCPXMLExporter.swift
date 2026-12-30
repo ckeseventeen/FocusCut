@@ -26,7 +26,7 @@ public enum FCPXMLExporter {
         let separateAudioTrack: Track? = (primaryVideoTrack != nil && audioTrack != nil && audioTrack?.file != primaryVideoTrack?.file)
             ? audioTrack
             : nil
-        let primaryHasAudio = primaryTrack.map { $0.type == .microphone || $0.file.hasSuffix(".wav") } ?? false
+        let primaryHasAudio = primaryTrack.map { $0.type == .microphone || $0.file.lowercased().hasSuffix(".wav") } ?? false
 
         let keepSegments = timeline.segments.filter { $0.status == .keep && $0.range.isOrdered }
 

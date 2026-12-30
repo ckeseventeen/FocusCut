@@ -37,7 +37,8 @@ public enum EditProposalEngine {
             throw EditProposalError.validationFailed(fullEval.report.errors)
         }
 
-        let proposalId = proposal.proposalId ?? "prop_\(Int64(Date().timeIntervalSince1970 * 1_000))"
+        let proposalId = proposal.proposalId
+            ?? "prop_\(Int64(Date().timeIntervalSince1970 * 1_000))_\(String(UUID().uuidString.prefix(8)).lowercased())"
         var storedProposal = proposal
         storedProposal.proposalId = proposalId
         let outURL = package.proposalsDirectory.appendingPathComponent("\(proposalId).json")
@@ -48,13 +49,17 @@ public enum EditProposalEngine {
 
         if autoApply {
             let project = try package.loadProject()
+            let updatedTranscript = fullEval.hasTranscriptChanges ? fullEval.candidateTranscript : nil
             if let timeline = fullEval.candidateTimeline {
                 let store = TimelineSnapshotStore(package: package)
-                _ = try store.commit(timeline, sourceDurationUs: project.sourceDurationUs)
+                _ = try store.commit(
+                    timeline,
+                    sourceDurationUs: project.sourceDurationUs,
+                    transcript: updatedTranscript
+                )
                 finalDurationUs = timeline.timelineDurationUs
-            }
-            if let transcript = fullEval.candidateTranscript, fullEval.hasTranscriptChanges {
-                try package.writeJSON(transcript, to: package.transcriptJSON)
+            } else if let updatedTranscript {
+                try package.writeJSON(updatedTranscript, to: package.transcriptJSON)
             }
             if let redactions = proposal.redactions {
                 try package.saveRedactions(redactions)
@@ -99,6 +104,8 @@ public enum EditProposalEngine {
             errors.append("双指纹不匹配（工程或上下文已变更）")
         }
 
+        let defaultLayout: Layout = (project.tracks.contains { $0.type == .iosScreen }
+            && !project.tracks.contains { $0.type == .macScreen }) ? .iosShowcase : .macWithPip
         let baseTimeline: Timeline
         if FileManager.default.fileExists(atPath: package.timelineJSON.path) {
             baseTimeline = try JSONDecoder().decode(Timeline.self, from: package.loadTimelineData())
@@ -109,7 +116,7 @@ public enum EditProposalEngine {
                     sourceStartUs: 0,
                     sourceEndUs: project.sourceDurationUs,
                     status: .keep,
-                    layout: .macWithPip,
+                    layout: defaultLayout,
                     audioFadeUs: AppConstants.audioCrossfadeUs
                 )
             ])
@@ -229,13 +236,19 @@ public enum EditProposalEngine {
 
         var workingTimeline = baseTimeline
         if !rawTimeCuts.isEmpty {
-            workingTimeline = mergeRawCuts(into: workingTimeline, cuts: rawTimeCuts, sourceDurationUs: project.sourceDurationUs)
+            workingTimeline = mergeRawCuts(
+                into: workingTimeline,
+                cuts: rawTimeCuts,
+                sourceDurationUs: project.sourceDurationUs,
+                defaultLayout: defaultLayout
+            )
         }
         var (candidateTimeline, candidateTranscript) = try RoughCutApplier.apply(
             RoughCutSuggestion(actions: actions, summary: proposal.summary),
             to: transcript,
             baseTimeline: workingTimeline,
-            sourceDurationUs: project.sourceDurationUs
+            sourceDurationUs: project.sourceDurationUs,
+            defaultLayout: defaultLayout
         )
         if let proposedZooms = proposal.zooms {
             candidateTimeline.zooms = proposedZooms
@@ -266,35 +279,25 @@ public enum EditProposalEngine {
     private static func mergeRawCuts(
         into timeline: Timeline,
         cuts: [(range: TimeRange, reason: String)],
-        sourceDurationUs: Int64
+        sourceDurationUs: Int64,
+        defaultLayout: Layout
     ) -> Timeline {
-        var all = timeline.segments.filter { $0.status == .cut && $0.range.isOrdered }.map { ($0.range, $0.reason ?? "已删除") }
+        var all = timeline.segments
+            .filter { $0.status == .cut && $0.range.isOrdered }
+            .map { ($0.range, $0.reason ?? "已删除") }
         all.append(contentsOf: cuts)
-        let sorted = all.sorted { $0.0.startUs < $1.0.startUs }
-        var merged: [(TimeRange, String)] = []
-        for item in sorted where item.0.isOrdered {
-            if let last = merged.last, item.0.startUs <= last.0.endUs {
-                merged[merged.count - 1] = (TimeRange(startUs: last.0.startUs, endUs: max(last.0.endUs, item.0.endUs)), last.1)
-            } else {
-                merged.append(item)
-            }
-        }
-        var segments: [Segment] = []
-        var cursor: Int64 = 0
-        var seq = 1
-        for (range, reason) in merged {
-            if range.startUs > cursor {
-                segments.append(Segment(id: String(format: "seg_%04d", seq), sourceStartUs: cursor, sourceEndUs: range.startUs, status: .keep, layout: .macWithPip, audioFadeUs: AppConstants.audioCrossfadeUs))
-                seq += 1
-            }
-            segments.append(Segment(id: String(format: "seg_%04d", seq), sourceStartUs: range.startUs, sourceEndUs: range.endUs, status: .cut, reason: reason))
-            seq += 1
-            cursor = range.endUs
-        }
-        if cursor < sourceDurationUs {
-            segments.append(Segment(id: String(format: "seg_%04d", seq), sourceStartUs: cursor, sourceEndUs: sourceDurationUs, status: .keep, layout: .macWithPip, audioFadeUs: AppConstants.audioCrossfadeUs))
-        }
+        let merged = TimelineSegmentBuilder.mergeCutIntervals(all)
+        let segments = TimelineSegmentBuilder.buildSegments(
+            cuts: merged,
+            baseKeepSegments: timeline.segments.filter { $0.status == .keep && $0.range.isOrdered },
+            sourceDurationUs: sourceDurationUs,
+            defaultLayout: defaultLayout
+        )
         let keepRanges = segments.filter { $0.status == .keep }.map(\.range)
-        return Timeline(segments: segments, zooms: timeline.zooms.filter { z in keepRanges.contains { $0.contains(z.range) } })
+        return Timeline(
+            schemaVersion: AppConstants.schemaVersion,
+            segments: segments,
+            zooms: timeline.zooms.filter { z in keepRanges.contains { $0.contains(z.range) } }
+        )
     }
 }

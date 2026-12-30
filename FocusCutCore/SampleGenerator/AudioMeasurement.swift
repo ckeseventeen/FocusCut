@@ -211,6 +211,7 @@ public enum AudioMeasurement {
     public static func measureSplices(
         timeline: Timeline,
         wave: PCMWaveFile,
+        startOffsetUs: Int64 = 0,
         limitDb: Double = cutJumpLimitDb,
         windowUs: Int64 = cutWindowUs
     ) -> CutReport {
@@ -226,10 +227,10 @@ public enum AudioMeasurement {
             case .keep:
                 if sawCutSinceLastKeep, let prevKeep = previousKeepRange {
                     let exitUs = prevKeep.endUs
-                    let exitFrame = wave.frameIndex(forUs: exitUs)
-                    let prevStartFrame = wave.frameIndex(forUs: prevKeep.startUs)
-                    let enterFrame = wave.frameIndex(forUs: segment.sourceStartUs)
-                    let currEndFrame = wave.frameIndex(forUs: segment.sourceEndUs)
+                    let exitFrame = wave.frameIndex(forUs: exitUs - startOffsetUs)
+                    let prevStartFrame = wave.frameIndex(forUs: prevKeep.startUs - startOffsetUs)
+                    let enterFrame = wave.frameIndex(forUs: segment.sourceStartUs - startOffsetUs)
+                    let currEndFrame = wave.frameIndex(forUs: segment.sourceEndUs - startOffsetUs)
 
                     let beforeStart = max(prevStartFrame, exitFrame - radius)
                     let afterEnd = min(currEndFrame, enterFrame + radius)

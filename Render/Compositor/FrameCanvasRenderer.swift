@@ -159,7 +159,7 @@ public enum FrameCanvasRenderer {
         cg.translateBy(x: 0, y: outputSize.height)
         cg.scaleBy(x: 1, y: -1)
 
-        let activeSegment = timeline.segments.first { $0.range.contains(sourceUs) }
+        let activeSegment = TimelineSegmentBuilder.segment(atSourceUs: sourceUs, in: timeline.segments)
         let layout = activeSegment?.layout ?? .macWithPip
 
         let heightScale = outputSize.height / CGFloat(max(1, project.canvas.height))
@@ -289,7 +289,7 @@ public enum FrameCanvasRenderer {
             precomputedSamples: smoothedCursorSamples,
             idleFadeEnabled: project.style.cursorIdleFadeEnabled
         )
-        if hasScreenTrack, project.style.cursorEnabled, layout == .macWithPip, let cursorState {
+        if hasScreenTrack, layout == .macWithPip, let cursorState, cursorState.hasPointer {
             let cx = zoomedRect.minX + CGFloat(cursorState.x) * zoomedRect.width
             let cy = zoomedRect.minY + CGFloat(cursorState.y) * zoomedRect.height
             if project.style.clickEffectEnabled, let progress = cursorState.clickRippleProgress {
@@ -300,7 +300,7 @@ public enum FrameCanvasRenderer {
                     in: cg
                 )
             }
-            if cursorState.opacity > 0.01 {
+            if project.style.cursorEnabled, cursorState.opacity > 0.01 {
                 cg.saveGState()
                 cg.setAlpha(CGFloat(cursorState.opacity))
                 FrameCanvasPrimitives.drawCursorArrow(at: CGPoint(x: cx, y: cy), baseHeight: outputSize.height, in: cg)

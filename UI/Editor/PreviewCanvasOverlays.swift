@@ -164,3 +164,28 @@ struct KeystrokeOverlayBadge: View {
             .padding(.bottom, canvas.height * 0.08)
     }
 }
+
+struct CameraOnlyPreviewStage: View {
+
+    let canvas: CGSize
+    let paddingFraction: CGFloat
+    let cornerFraction: CGFloat
+
+    var body: some View {
+        let inset = canvas.height * paddingFraction
+        let corner = canvas.height * cornerFraction
+        return ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x1E293B), Color(hex: 0x0F172A)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Image(systemName: "person.crop.rectangle.fill")
+                .font(.system(size: max(24, canvas.height * 0.16)))
+                .foregroundStyle(Color.white.opacity(0.72))
+        }
+        .frame(width: max(0, canvas.width - inset * 2), height: max(0, canvas.height - inset * 2))
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .shadow(color: Color.black.opacity(0.45), radius: 14, y: 6)
+    }
+}

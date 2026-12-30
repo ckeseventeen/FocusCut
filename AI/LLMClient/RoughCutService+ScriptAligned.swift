@@ -72,12 +72,15 @@ extension RoughCutService {
             defaultLayout: defaultLayout
         )
 
-        if newTimeline != baseTimeline {
+        let timelineChanged = newTimeline != baseTimeline
+        let transcriptChanged = newTranscript != transcript
+        if timelineChanged || transcriptChanged {
             let store = TimelineSnapshotStore(package: package)
-            try store.commit(newTimeline, sourceDurationUs: project.sourceDurationUs)
-        }
-        if newTranscript != transcript {
-            try package.writeJSON(newTranscript, to: package.transcriptJSON)
+            try store.commit(
+                newTimeline,
+                sourceDurationUs: project.sourceDurationUs,
+                transcript: transcriptChanged ? newTranscript : nil
+            )
         }
 
         let cuts = newTimeline.segments.filter { $0.status == .cut }.count

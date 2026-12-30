@@ -160,76 +160,42 @@ public final class OpenAICompatibleLLMClient: LLMProvider {
         guard let content = decoded.choices.first?.message.content, !content.isEmpty else {
             throw LLMError.invalidResponse("缺少非空 choices[0].message.content")
         }
-        return content
+        return Self.stripMarkdownJSONFence(content)
+    }
+
+    /// 剥离部分兼容网关返回的 ```json ... ``` 围栏，并在首尾含说明文字时提取最外层 JSON 对象。
+    public static func stripMarkdownJSONFence(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("```") {
+            var lines = trimmed.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            if let first = lines.first, first.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                lines.removeFirst()
+            }
+            if let last = lines.last, last.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                lines.removeLast()
+            }
+            let unwrapped = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !unwrapped.isEmpty {
+                return extractOuterJSONObject(unwrapped)
+            }
+        }
+        return extractOuterJSONObject(trimmed)
+    }
+
+    private static func extractOuterJSONObject(_ text: String) -> String {
+        guard let start = text.firstIndex(of: "{"),
+              let end = text.lastIndex(of: "}"),
+              start <= end else {
+            return text
+        }
+        return String(text[start...end])
     }
 }
 
 /// 统一粗剪服务：支持纯离线一键去静音（B3）与云端 LLM 语义粗剪（带校验前置与快照留存）。
 public enum RoughCutService {
 
-    /// 不调用网络的一键去静音粗剪：提取静音、补偿麦克风偏移并生成合法 EDL 写入 `timeline.json`（先存快照）。
-    public static func runOfflineSilenceCut(package: ProjectPackage) throws -> RoughCutReport {
-        let project = try package.loadProject()
-        guard let micTrack = project.tracks.first(where: { $0.type == .microphone }) else {
-            throw TranscriptionError.missingMicrophoneTrack
-        }
-
-        let wave = try package.loadWave(for: micTrack)
-        let startOffsetUs = max(0, micTrack.startOffsetUs)
-        let silences = OnDeviceSpeechTranscriber.shiftAndClamp(
-            SilenceDetector.detect(in: wave),
-            offsetUs: startOffsetUs,
-            maxDurationUs: project.sourceDurationUs
-        )
-
-        let words: [Word]
-        if FileManager.default.fileExists(atPath: package.transcriptJSON.path) {
-            words = try package.loadTranscript().words
-        } else {
-            words = []
-        }
-
-        let defaultLayout = Self.defaultLayout(for: project)
-        var timeline = AutoSilenceCutter.buildTimeline(
-            sourceDurationUs: project.sourceDurationUs,
-            silences: silences,
-            words: words,
-            defaultLayout: defaultLayout
-        )
-
-        let keepRanges = timeline.segments.filter { $0.status == .keep }.map(\.range)
-        if FileManager.default.fileExists(atPath: package.mouseEventsJSONL.path) {
-            let events = try package.loadMouseEvents()
-            if !events.isEmpty {
-                timeline.zooms = ZoomClusterer.generateZooms(
-                    from: events,
-                    sourceDurationUs: project.sourceDurationUs,
-                    keepRanges: keepRanges,
-                    portraitAvoidance: ZoomClusterer.PortraitAvoidance.from(style: project.style)
-                )
-            }
-        } else if FileManager.default.fileExists(atPath: package.timelineJSON.path) {
-            let existing = try JSONDecoder().decode(Timeline.self, from: package.loadTimelineData())
-            timeline.zooms = existing.zooms.filter { zoom in
-                keepRanges.contains { $0.contains(zoom.range) }
-            }
-        }
-
-        let store = TimelineSnapshotStore(package: package)
-        try store.commit(timeline, sourceDurationUs: project.sourceDurationUs)
-
-        let cuts = timeline.segments.filter { $0.status == .cut }.count
-        return RoughCutReport(
-            mode: "offline_silence",
-            segmentCount: timeline.segments.count,
-            cutCount: cuts,
-            zoomCount: timeline.zooms.count,
-            timelineDurationUs: timeline.timelineDurationUs,
-            summary: "离线去静音完成：删减 \(cuts) 段长停顿"
-        )
-    }
-
-    /// 调用大模型语义粗剪：仅对可重试响应/校验错误重试，落盘放在重试循环之外（D8 校验不通过绝不覆盖磁盘）。
+    /// 调用大模型语义粗剪：仅对可重试响应/校验错误重试并回传上次报错，落盘放在重试循环之外（D8 校验不通过绝不覆盖磁盘）。
     public static func runLLMRoughCut(
         package: ProjectPackage,
         provider: any LLMProvider,
@@ -265,18 +231,18 @@ public enum RoughCutService {
             )
         } ?? instructions
 
-        let request = RoughCutRequest(
-            sourceDurationUs: project.sourceDurationUs,
-            transcript: transcript,
-            currentTimeline: baseTimeline,
-            instructions: effectiveInstructions
-        )
-
+        var currentInstructions = effectiveInstructions
         var lastError: Error?
         var appliedResult: (timeline: Timeline, transcript: Transcript, summary: String)?
 
         for attempt in 0...AppConstants.llmMaxRetries {
             try Task.checkCancellation()
+            let request = RoughCutRequest(
+                sourceDurationUs: project.sourceDurationUs,
+                transcript: transcript,
+                currentTimeline: baseTimeline,
+                instructions: currentInstructions
+            )
             do {
                 let suggestion = try await provider.generateRoughCut(request)
                 let (newTimeline, newTranscript) = try RoughCutApplier.apply(
@@ -293,6 +259,8 @@ public enum RoughCutService {
                     throw error
                 }
                 lastError = error
+                currentInstructions = effectiveInstructions
+                    + "\n上次返回未通过校验，请修正后重新输出严格 JSON：\(error.localizedDescription)"
             }
         }
 
@@ -301,8 +269,12 @@ public enum RoughCutService {
         }
 
         let store = TimelineSnapshotStore(package: package)
-        try store.commit(finalResult.timeline, sourceDurationUs: project.sourceDurationUs)
-        try package.writeJSON(finalResult.transcript, to: package.transcriptJSON)
+        let transcriptChanged = finalResult.transcript != transcript
+        try store.commit(
+            finalResult.timeline,
+            sourceDurationUs: project.sourceDurationUs,
+            transcript: transcriptChanged ? finalResult.transcript : nil
+        )
 
         let cuts = finalResult.timeline.segments.filter { $0.status == .cut }.count
         return RoughCutReport(

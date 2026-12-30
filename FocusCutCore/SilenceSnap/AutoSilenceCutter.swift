@@ -22,10 +22,11 @@ public enum AutoSilenceCutter {
         words: [Word] = [],
         minCutSilenceUs: Int64 = AppConstants.autoCutMinSilenceUs,
         breathUs: Int64 = AppConstants.breathDefaultUs,
-        defaultLayout: Layout = .macWithPip
+        defaultLayout: Layout = .macWithPip,
+        baseTimeline: Timeline? = nil
     ) -> Timeline {
         guard sourceDurationUs > 0 else {
-            return Timeline(schemaVersion: AppConstants.schemaVersion, segments: [], zooms: [])
+            return baseTimeline ?? Timeline(schemaVersion: AppConstants.schemaVersion, segments: [], zooms: [])
         }
 
         let halfBreath = max(0, breathUs / 2)
@@ -75,49 +76,41 @@ public enum AutoSilenceCutter {
             }
         }
 
-        var segments: [Segment] = []
-        var cursor: Int64 = 0
-        var counter = 1
-
-        func nextID() -> String {
-            defer { counter += 1 }
-            return String(format: "seg_%04d", counter)
+        let newSilenceCuts: [(range: TimeRange, reason: String)] = cutRanges.map { cut in
+            (cut, String(format: "自动删减 %.1fs 静音", Double(cut.durationUs) / 1_000_000.0))
         }
 
-        for cut in cutRanges {
-            if cut.startUs > cursor {
-                segments.append(Segment(
-                    id: nextID(),
-                    sourceStartUs: cursor,
-                    sourceEndUs: cut.startUs,
-                    status: .keep,
-                    reason: "保留片段",
-                    layout: defaultLayout,
-                    audioFadeUs: AppConstants.audioCrossfadeUs
-                ))
+        if let base = baseTimeline {
+            guard !newSilenceCuts.isEmpty else { return base }
+            var combined = base.segments
+                .filter { $0.status == .cut && $0.range.isOrdered }
+                .map { ($0.range, $0.reason ?? "已删除") }
+            combined.append(contentsOf: newSilenceCuts)
+            let mergedCuts = TimelineSegmentBuilder.mergeCutIntervals(combined)
+            let segments = TimelineSegmentBuilder.buildSegments(
+                cuts: mergedCuts,
+                baseKeepSegments: base.segments.filter { $0.status == .keep && $0.range.isOrdered },
+                sourceDurationUs: sourceDurationUs,
+                defaultLayout: defaultLayout
+            )
+            let keepRanges = segments.filter { $0.status == .keep }.map(\.range)
+            let preservedZooms = base.zooms.filter { zoom in
+                keepRanges.contains { $0.contains(zoom.range) }
             }
-            segments.append(Segment(
-                id: nextID(),
-                sourceStartUs: cut.startUs,
-                sourceEndUs: cut.endUs,
-                status: .cut,
-                reason: String(format: "自动删减 %.1fs 静音", Double(cut.durationUs) / 1_000_000.0)
-            ))
-            cursor = cut.endUs
+            return Timeline(
+                schemaVersion: AppConstants.schemaVersion,
+                segments: segments,
+                zooms: preservedZooms
+            )
         }
 
-        if cursor < sourceDurationUs {
-            segments.append(Segment(
-                id: nextID(),
-                sourceStartUs: cursor,
-                sourceEndUs: sourceDurationUs,
-                status: .keep,
-                reason: segments.isEmpty ? "完整片段" : "保留片段",
-                layout: defaultLayout,
-                audioFadeUs: AppConstants.audioCrossfadeUs
-            ))
-        }
-
+        let mergedCuts = TimelineSegmentBuilder.mergeCutIntervals(newSilenceCuts)
+        let segments = TimelineSegmentBuilder.buildSegments(
+            cuts: mergedCuts,
+            baseKeepSegments: [],
+            sourceDurationUs: sourceDurationUs,
+            defaultLayout: defaultLayout
+        )
         return Timeline(schemaVersion: AppConstants.schemaVersion, segments: segments, zooms: [])
     }
 }
