@@ -260,18 +260,33 @@ struct RecorderAndLibraryTests {
 
         let project = try pkg.loadProject()
         let baseTimeline = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
+        let micTrack = try #require(project.tracks.first { $0.type == .microphone })
+        let micWithLongSilence = SyntheticAudio.render(SyntheticAudioSpec(
+            sampleRate: SampleSpec.sampleRate,
+            bitsPerSample: SampleSpec.bitsPerSample,
+            durationUs: SampleSpec.sourceDurationUs,
+            startOffsetUs: 0,
+            silences: SampleSpec.silences + [TimeRange(startUs: 10_000_000, endUs: 12_000_000)]
+        ))
+        try micWithLongSilence.encoded().write(to: pkg.trackURL(micTrack))
+
         let transcript = Transcript(language: "zh", model: "test", words: [
-            Word(text: "原词", startUs: 3_250_000, endUs: 4_000_000, confidence: 0.95)
+            Word(text: "原词", startUs: 3_100_000, endUs: 3_700_000, confidence: 0.95),
+            Word(text: "尾词", startUs: project.sourceDurationUs - 10_000, endUs: project.sourceDurationUs + 80_000, confidence: 0.95)
         ])
         try pkg.writeJSON(transcript, to: pkg.transcriptJSON)
 
-        // 离线去静音不应抹掉原有 seg_0002、iosShowcase 或 zooms
+        // 离线去静音真正切除 [10s, 12s] 新长静音时，应保留原有 seg_0002、iosShowcase 与 zooms
         let silenceReport = try RoughCutService.runOfflineSilenceCut(package: pkg)
         let afterSilence = try JSONDecoder().decode(Timeline.self, from: pkg.loadTimelineData())
         #expect(afterSilence.zooms == baseTimeline.zooms)
         #expect(afterSilence.segments.contains { $0.layout == .iosShowcase })
         #expect(afterSilence.segments.contains { $0.status == .cut && $0.sourceStartUs == 3_250_000 })
+        #expect(afterSilence.segments.contains { $0.status == .cut && $0.sourceStartUs >= 10_000_000 && $0.sourceEndUs <= 12_000_000 })
         #expect(silenceReport.mode == "offline_silence")
+        let totalCuts = afterSilence.segments.filter { $0.status == .cut }.count
+        let secondReport = try RoughCutService.runOfflineSilenceCut(package: pkg)
+        #expect(secondReport.cutCount == totalCuts && totalCuts >= 2)
 
         // Markdown 围栏剥离
         let fenced = "```json\n{\"summary\":\"ok\",\"actions\":[]}\n```"
@@ -308,8 +323,9 @@ struct RecorderAndLibraryTests {
         editor.redo()
         #expect(editor.words[0].text == "再改")
 
-        // segmentIndex 按词中点匹配；cursorState 传递 cursorIdleFadeEnabled
+        // segmentIndex 按钳制后的词中点匹配（词 0 startUs 在 seg_0001、中点在 seg_0002；词 1 尾漂移超出总时长）
         #expect(editor.segmentIndex(containingWordAt: 0) == 1)
+        #expect(editor.segmentIndex(containingWordAt: 1) == afterSilence.segments.count - 1)
         editor.style.cursorIdleFadeEnabled = true
         let idleEvents = [MouseEvent(tUs: 0, type: .move, x: 0.2, y: 0.2)]
         let fadedEditor = EditorModel(project: editor.projectWithCurrentStyle, timeline: afterSilence, transcript: editor.transcript, mouseEvents: idleEvents)

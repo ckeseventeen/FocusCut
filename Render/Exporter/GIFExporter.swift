@@ -27,23 +27,7 @@ public enum GIFExporter {
         }
 
         try ExportService.validateOutputURL(outputURL, package: package)
-        let redactions = try package.loadRedactions()
-        let callouts = try package.loadCallouts()
-        let needsTranscript = project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled
-        let loadedTranscript: Transcript? = (needsTranscript && FileManager.default.fileExists(atPath: package.transcriptJSON.path))
-            ? try package.loadTranscript()
-            : nil
-        let subtitleCues: [SubtitleCue] = project.style.subtitlesBurnEnabled
-            ? (loadedTranscript.map { SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues } ?? [])
-            : []
-        let chapters: [VideoChapter] = project.style.chapterBarEnabled
-            ? ChapterGenerator.generate(
-                timeline: timeline,
-                transcript: loadedTranscript,
-                script: try package.loadScript(),
-                telemetry: try package.loadPrompterTelemetry()
-            )
-            : []
+        let overlays = try ExportOverlayData.load(package: package, project: project, timeline: timeline)
         try FileManager.default.createDirectory(
             at: outputURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -92,7 +76,7 @@ public enum GIFExporter {
 
         let ciContext = CIContext(options: [.useSoftwareRenderer: false])
         let backdropCache = FrameBackdropCache()
-        let smoothedCursor = CursorSmoother.smoothedSamples(from: events)
+        let cursorIndex = CursorSmoother.buildIndex(from: events)
 
         var frameCount = 0
         var timelineUs: Int64 = 0
@@ -111,9 +95,9 @@ public enum GIFExporter {
                     let screenCG = try screenCursor?.image(atSourceUs: sourceUs, context: ciContext) ?? staticScreen
                     let iosCG = try iosCursor?.image(atSourceUs: sourceUs, context: ciContext) ?? staticIOS
                     let cameraCG = try cameraCursor?.image(atSourceUs: sourceUs, context: ciContext) ?? staticCamera
-                    let activeSubtitle = subtitleCues.isEmpty
+                    let activeSubtitle = overlays.subtitleCues.isEmpty
                         ? nil
-                        : SubtitleGenerator.activeCue(atSourceUs: sourceUs, cues: subtitleCues)?.text
+                        : SubtitleGenerator.activeCue(atSourceUs: sourceUs, cues: overlays.subtitleCues)?.text
 
                     if let rendered = FrameCanvasRenderer.renderFrame(
                         sourceUs: sourceUs,
@@ -125,14 +109,15 @@ public enum GIFExporter {
                         cameraImage: cameraCG,
                         wallpaperImage: customWallpaper,
                         events: events,
-                        smoothedCursorSamples: smoothedCursor,
+                        smoothedCursorSamples: cursorIndex.samples,
+                        cursorIndex: cursorIndex,
                         portraitQuality: .preview,
                         context: ciContext,
                         backdropCache: backdropCache,
-                        redactions: redactions,
-                        callouts: callouts,
+                        redactions: overlays.redactions,
+                        callouts: overlays.callouts,
                         subtitleText: activeSubtitle,
-                        chapters: chapters
+                        chapters: overlays.chapters
                     ) {
                         CGImageDestinationAddImage(destination, rendered, frameProperties as CFDictionary)
                         frameCount += 1

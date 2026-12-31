@@ -49,11 +49,25 @@ public enum TimelineSegmentBuilder {
             return String(format: "seg_%04d", seq)
         }
 
+        var baseKeepIdx = 0
+
         func appendKeepRange(from rangeStart: Int64, to rangeEnd: Int64) {
             guard rangeStart < rangeEnd else { return }
             var subCursor = rangeStart
-            for base in sortedBaseKeeps {
-                guard base.sourceEndUs > subCursor, base.sourceStartUs < rangeEnd else { continue }
+            while baseKeepIdx < sortedBaseKeeps.count && sortedBaseKeeps[baseKeepIdx].sourceEndUs <= subCursor {
+                baseKeepIdx += 1
+            }
+            var scanIdx = baseKeepIdx
+            while scanIdx < sortedBaseKeeps.count {
+                let base = sortedBaseKeeps[scanIdx]
+                if base.sourceStartUs >= rangeEnd {
+                    break
+                }
+                if base.sourceEndUs <= subCursor {
+                    scanIdx += 1
+                    baseKeepIdx = scanIdx
+                    continue
+                }
                 let overlapStart = max(subCursor, base.sourceStartUs)
                 let overlapEnd = min(rangeEnd, base.sourceEndUs)
                 if overlapStart > subCursor {
@@ -79,14 +93,21 @@ public enum TimelineSegmentBuilder {
                     ))
                     subCursor = overlapEnd
                 }
+                if base.sourceEndUs <= rangeEnd {
+                    scanIdx += 1
+                    baseKeepIdx = scanIdx
+                } else {
+                    break
+                }
             }
             if subCursor < rangeEnd {
+                let isWholeTimeline = cuts.isEmpty && subCursor == 0 && rangeEnd == sourceDurationUs
                 segments.append(Segment(
                     id: nextID(),
                     sourceStartUs: subCursor,
                     sourceEndUs: rangeEnd,
                     status: .keep,
-                    reason: segments.isEmpty ? "完整片段" : "保留内容",
+                    reason: isWholeTimeline ? "完整片段" : "保留内容",
                     layout: defaultLayout,
                     audioFadeUs: AppConstants.audioCrossfadeUs
                 ))
@@ -118,18 +139,48 @@ public enum TimelineSegmentBuilder {
         return segments
     }
 
-    /// 在按 `sourceStartUs` 单调排列的段落中二分查找覆盖 `sourceUs` 的段落；若未排序则退回线性查找。
-    public static func segment(atSourceUs sourceUs: Int64, in segments: [Segment]) -> Segment? {
-        guard !segments.isEmpty else { return nil }
-        var isSorted = true
-        for idx in 1..<segments.count {
-            if segments[idx].sourceStartUs < segments[idx - 1].sourceStartUs {
-                isSorted = false
-                break
-            }
+    /// 播放头推进结果（供预览播放器跳过任意长度的 `.cut` 区间）。
+    public enum PlaybackStepResult: Equatable, Sendable {
+        case advance(Int64)
+        case reachedEnd(restartUs: Int64)
+        case noKeepSegments
+    }
+
+    /// 计算从 `currentUs` 前进 `deltaUs` 后的播放头位置：若跨越或落入任意 `.cut` 段（即使短于 `deltaUs`），直接跳至下一 `.keep` 段起点。
+    public static func nextPlayhead(
+        from currentUs: Int64,
+        deltaUs: Int64,
+        in segments: [Segment],
+        sourceDurationUs: Int64
+    ) -> PlaybackStepResult {
+        let keepSegments = segments.filter { $0.status == .keep && $0.range.isOrdered }
+        guard let firstKeep = keepSegments.first, let lastKeep = keepSegments.last else {
+            return .noKeepSegments
         }
-        guard isSorted else {
-            return segments.first { $0.range.contains(sourceUs) }
+        let nextUs = currentUs + max(0, deltaUs)
+        if nextUs >= lastKeep.sourceEndUs || nextUs >= sourceDurationUs {
+            return .reachedEnd(restartUs: firstKeep.sourceStartUs)
+        }
+        if let cutIdx = segments.firstIndex(where: {
+            $0.status == .cut && $0.range.isOrdered && $0.sourceEndUs > currentUs && $0.sourceStartUs <= nextUs
+        }) {
+            if let nextKeep = segments.dropFirst(cutIdx + 1).first(where: { $0.status == .keep && $0.range.isOrdered }) {
+                return .advance(nextKeep.sourceStartUs)
+            }
+            return .reachedEnd(restartUs: firstKeep.sourceStartUs)
+        }
+        return .advance(nextUs)
+    }
+
+    /// 在已排序、不重叠的段落中以纯 O(log N) 二分查找覆盖 `sourceUs` 的段落索引；调用方传入未排序列表时可设 `assumeSorted: false`。
+    public static func segmentIndex(
+        atSourceUs sourceUs: Int64,
+        in segments: [Segment],
+        assumeSorted: Bool = true
+    ) -> Int? {
+        guard !segments.isEmpty else { return nil }
+        guard assumeSorted else {
+            return segments.firstIndex { $0.range.contains(sourceUs) }
         }
 
         var low = 0
@@ -144,18 +195,21 @@ public enum TimelineSegmentBuilder {
                 high = mid - 1
             }
         }
-        guard candidate >= 0 else { return nil }
-        var idx = candidate
-        while idx >= 0 {
-            let seg = segments[idx]
-            if seg.range.contains(sourceUs) {
-                return seg
-            }
-            if seg.sourceEndUs <= sourceUs {
-                break
-            }
-            idx -= 1
+        guard candidate >= 0, segments[candidate].range.contains(sourceUs) else {
+            return nil
         }
-        return nil
+        return candidate
+    }
+
+    /// 在按 `sourceStartUs` 单调排列的段落中二分查找覆盖 `sourceUs` 的段落。
+    public static func segment(
+        atSourceUs sourceUs: Int64,
+        in segments: [Segment],
+        assumeSorted: Bool = true
+    ) -> Segment? {
+        guard let index = segmentIndex(atSourceUs: sourceUs, in: segments, assumeSorted: assumeSorted) else {
+            return nil
+        }
+        return segments[index]
     }
 }

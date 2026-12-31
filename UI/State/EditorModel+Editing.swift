@@ -15,6 +15,10 @@ extension EditorModel {
                 redoJournal.append(.timelineDisk)
                 timeline = restored.timeline
                 reloadTranscriptFromDiskIfPresent()
+            } catch SnapshotError.nothingToUndo {
+                _ = undoJournal.popLast()
+                pipelineMessage = "已跳过空的撤销记录"
+                return
             } catch {
                 pipelineMessage = "撤销时间线失败：\(error.localizedDescription)"
                 return
@@ -106,6 +110,7 @@ extension EditorModel {
 
         if let snapshotStore {
             if timelineChanged {
+                let beforeSnap = try? snapshotStore.listSnapshots().last?.lastPathComponent
                 do {
                     _ = try snapshotStore.commit(candidateTimeline, sourceDurationUs: project.sourceDurationUs)
                 } catch SnapshotError.validationFailed(let errs) {
@@ -115,8 +120,11 @@ extension EditorModel {
                     pipelineMessage = error.localizedDescription
                     return
                 }
-                undoJournal.append(.timelineDisk)
-                trimDiskJournalIfNeeded()
+                let afterSnap = try? snapshotStore.listSnapshots().last?.lastPathComponent
+                if afterSnap != beforeSnap {
+                    undoJournal.append(.timelineDisk)
+                    trimDiskJournalIfNeeded()
+                }
                 redoJournal.removeAll()
                 timeline = candidateTimeline
             }
@@ -125,6 +133,7 @@ extension EditorModel {
                 guard persistStyleToDisk(newStyle) else { return }
                 undoJournal.append(.styleDisk(before: previousStyle, after: newStyle))
                 redoJournal.removeAll()
+                snapshotStore.clearRedoHistory()
                 style = newStyle
             }
         } else {
@@ -183,12 +192,13 @@ extension EditorModel {
         }
     }
 
-    func recordExternalTimelineCommit(_ updated: Timeline) {
+    func recordExternalTimelineCommit(_ updated: Timeline, snapshotCreated: Bool = true) {
         timeline = updated
-        if snapshotStore != nil {
+        redoJournal.removeAll()
+        snapshotStore?.clearRedoHistory()
+        if snapshotStore != nil && snapshotCreated {
             undoJournal.append(.timelineDisk)
             trimDiskJournalIfNeeded()
-            redoJournal.removeAll()
         }
     }
 }

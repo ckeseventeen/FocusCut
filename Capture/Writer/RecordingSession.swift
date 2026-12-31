@@ -112,17 +112,7 @@ public actor RecordingSession {
 
             let initialTracks = buildInitialTracks(request, includeIOS: effectiveIncludeIOS)
             let formatter = ISO8601DateFormatter()
-            let hasScreenTrack = request.includeMacScreen || effectiveIncludeIOS
-            let initialStyle = request.initialStyle ?? Style(
-                wallpaper: "gradient_midnight",
-                paddingPx: 64,
-                cornerRadiusPx: 20,
-                portraitMode: request.includeCamera ? "blur_background" : "off",
-                iosBezelEnabled: effectiveIncludeIOS,
-                cursorEnabled: hasScreenTrack && request.configuration.hideSystemCursor,
-                clickEffectEnabled: hasScreenTrack && request.configuration.hideSystemCursor,
-                keystrokeOverlayEnabled: hasScreenTrack && request.configuration.recordKeystrokes && request.configuration.hideSystemCursor
-            )
+            let initialStyle = Self.resolveInitialStyle(request: request, effectiveIncludeIOS: effectiveIncludeIOS)
             let initialProject = Project(
                 schemaVersion: AppConstants.schemaVersion,
                 createdAt: formatter.string(from: Date()),
@@ -332,6 +322,27 @@ public actor RecordingSession {
     }
 
     // MARK: - 私有辅助
+
+    /// 解析初始工程样式：若未启用 iOS 屏幕采集，强制关闭 `iosBezelEnabled`（即便调用方传入了自定义 `initialStyle`）。
+    public static func resolveInitialStyle(request: RecordingRequest, effectiveIncludeIOS: Bool) -> Style {
+        if var custom = request.initialStyle {
+            if !effectiveIncludeIOS {
+                custom.iosBezelEnabled = false
+            }
+            return custom
+        }
+        let hasScreenTrack = request.includeMacScreen || effectiveIncludeIOS
+        return Style(
+            wallpaper: "gradient_midnight",
+            paddingPx: 64,
+            cornerRadiusPx: 20,
+            portraitMode: request.includeCamera ? "blur_background" : "off",
+            iosBezelEnabled: effectiveIncludeIOS,
+            cursorEnabled: hasScreenTrack && request.configuration.hideSystemCursor,
+            clickEffectEnabled: hasScreenTrack && request.configuration.hideSystemCursor,
+            keystrokeOverlayEnabled: hasScreenTrack && request.configuration.recordKeystrokes && request.configuration.hideSystemCursor
+        )
+    }
 
     private func buildInitialTracks(_ request: RecordingRequest, includeIOS: Bool) -> [Track] {
         var tracks: [Track] = []

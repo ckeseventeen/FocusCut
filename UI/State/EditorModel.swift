@@ -41,6 +41,7 @@ final class EditorModel {
     private(set) var loadState: LoadState
     private(set) var mouseEvents: [MouseEvent]
     private(set) var smoothedCursorSamples: [CursorSample]
+    private(set) var cursorIndex: CursorSmoother.CursorEventIndex
     private(set) var previewFrameImage: CGImage?
     var pipelineMessage: String?
     var isPendingLLMConsent: Bool = false
@@ -98,7 +99,9 @@ final class EditorModel {
         self.style = project.style
         self.loadState = loadState
         self.mouseEvents = mouseEvents
-        self.smoothedCursorSamples = CursorSmoother.smoothedSamples(from: mouseEvents)
+        let index = CursorSmoother.buildIndex(from: mouseEvents)
+        self.smoothedCursorSamples = index.samples
+        self.cursorIndex = index
         if let store, let diskCount = try? store.listSnapshots().count, diskCount > 0 {
             self.undoJournal = Array(repeating: .timelineDisk, count: diskCount)
         }
@@ -137,14 +140,19 @@ final class EditorModel {
     }
 
     var currentSegmentIndex: Int? {
-        timeline.segments.firstIndex { $0.range.contains(playheadUs) }
+        TimelineSegmentBuilder.segmentIndex(atSourceUs: playheadUs, in: timeline.segments)
     }
 
     func segmentIndex(containingWordAt index: Int) -> Int? {
         guard words.indices.contains(index) else { return nil }
         let word = words[index]
-        let midpoint = word.startUs + max(0, word.endUs - word.startUs) / 2
-        return timeline.segments.firstIndex { $0.range.contains(midpoint) }
+        let wordStart = max(0, word.startUs)
+        let wordEnd = max(wordStart, word.endUs)
+        let rawMid = wordStart + (wordEnd - wordStart) / 2
+        let clampedMid = project.sourceDurationUs > 0
+            ? min(project.sourceDurationUs - 1, rawMid)
+            : rawMid
+        return TimelineSegmentBuilder.segmentIndex(atSourceUs: clampedMid, in: timeline.segments)
     }
 
     func isWordCut(_ index: Int) -> Bool {

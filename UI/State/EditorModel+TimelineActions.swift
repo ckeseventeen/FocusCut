@@ -207,10 +207,11 @@ extension EditorModel {
             endUs: existing.endUs,
             confidence: existing.confidence
         )
-        if snapshotStore != nil {
+        if let snapshotStore {
             guard persistTranscriptToDisk(updated) else { return }
             undoJournal.append(.transcriptDisk(before: previous, after: updated))
             redoJournal.removeAll()
+            snapshotStore.clearRedoHistory()
         } else {
             undoJournal.append(.memory(Snapshot(timeline: timeline, style: style, transcript: previous)))
             redoJournal.removeAll()

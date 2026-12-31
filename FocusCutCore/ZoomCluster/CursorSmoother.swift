@@ -108,40 +108,107 @@ public enum CursorSmoother {
         return smoothPath(raw)
     }
 
-    /// 计算给定源时间 `us` 处的平滑光标位置、点击波纹、快捷键文本与静止淡出不透明度。
+    /// 按键事件索引项。
+    public struct KeystrokeStamp: Equatable, Sendable {
+        public let tUs: Int64
+        public let combo: String
+
+        public init(tUs: Int64, combo: String) {
+            self.tUs = tUs
+            self.combo = combo
+        }
+    }
+
+    /// 预构建的光标与键鼠事件索引，支持逐帧 O(log E) 二分查询。
+    public struct CursorEventIndex: Equatable, Sendable {
+        public let samples: [CursorSample]
+        public let clickTimesUs: [Int64]
+        public let keyEvents: [KeystrokeStamp]
+        public let activeTimesUs: [Int64]
+
+        public init(
+            samples: [CursorSample],
+            clickTimesUs: [Int64],
+            keyEvents: [KeystrokeStamp],
+            activeTimesUs: [Int64]
+        ) {
+            self.samples = samples
+            self.clickTimesUs = clickTimesUs
+            self.keyEvents = keyEvents
+            self.activeTimesUs = activeTimesUs
+        }
+    }
+
+    /// 从原始 `MouseEvent` 提取并预索引平滑轨迹、点击、按键与活跃时间戳。
+    public static func buildIndex(
+        from events: [MouseEvent],
+        precomputedSamples: [CursorSample]? = nil
+    ) -> CursorEventIndex {
+        let samples = precomputedSamples ?? smoothedSamples(from: events)
+        let clickTimesUs = events
+            .filter { $0.type == .leftDown }
+            .map(\.tUs)
+            .sorted()
+        let keyEvents = events
+            .compactMap { event -> KeystrokeStamp? in
+                guard event.type == .keyDown, let combo = event.keyCombo, !combo.isEmpty else { return nil }
+                return KeystrokeStamp(tUs: event.tUs, combo: combo)
+            }
+            .sorted { $0.tUs < $1.tUs }
+
+        var activeTimesUs: [Int64] = []
+        if let first = samples.first {
+            activeTimesUs.append(first.tUs)
+            var lastMovedSample = first
+            for sample in samples {
+                if hypot(sample.x - lastMovedSample.x, sample.y - lastMovedSample.y) >= 0.003 {
+                    activeTimesUs.append(sample.tUs)
+                    lastMovedSample = sample
+                }
+            }
+        }
+        for event in events {
+            switch event.type {
+            case .leftDown, .leftUp, .scroll:
+                activeTimesUs.append(event.tUs)
+            case .move, .keyDown, .zoomBookmark:
+                continue
+            }
+        }
+        activeTimesUs.sort()
+
+        return CursorEventIndex(
+            samples: samples,
+            clickTimesUs: clickTimesUs,
+            keyEvents: keyEvents,
+            activeTimesUs: activeTimesUs
+        )
+    }
+
+    /// 利用预构建索引在 O(log E) 时间内求值给定源时间 `us` 处的光标、波纹、快捷键与静止淡出状态。
     public static func state(
         atUs us: Int64,
-        events: [MouseEvent],
-        precomputedSamples: [CursorSample]? = nil,
+        index: CursorEventIndex,
         idleFadeEnabled: Bool = false
     ) -> CursorState? {
-        // 点击波纹：查找距离当前时间最近、位于 [tClick, tClick + cursorClickRippleDurationUs] 的 leftDown。
         var ripple: Double?
-        var latestClickTime: Int64 = -1
-        for event in events where event.type == .leftDown {
-            let elapsed = us - event.tUs
-            if elapsed >= 0 && elapsed <= AppConstants.cursorClickRippleDurationUs,
-               event.tUs >= latestClickTime {
-                latestClickTime = event.tUs
+        if let clickIdx = lastIndex(atOrBefore: us, count: index.clickTimesUs.count, timeAt: { index.clickTimesUs[$0] }) {
+            let elapsed = us - index.clickTimesUs[clickIdx]
+            if elapsed >= 0 && elapsed <= AppConstants.cursorClickRippleDurationUs {
                 ripple = Double(elapsed) / Double(AppConstants.cursorClickRippleDurationUs)
             }
         }
 
-        // 快捷键叠加：查找最近 keystrokeDisplayDurationUs 内的 keyDown。
         var keystroke: String?
-        var latestKeyTime: Int64 = -1
-        for event in events where event.type == .keyDown {
-            let elapsed = us - event.tUs
-            if elapsed >= 0 && elapsed <= AppConstants.keystrokeDisplayDurationUs,
-               event.tUs >= latestKeyTime,
-               let combo = event.keyCombo, !combo.isEmpty {
-                latestKeyTime = event.tUs
-                keystroke = combo
+        if let keyIdx = lastIndex(atOrBefore: us, count: index.keyEvents.count, timeAt: { index.keyEvents[$0].tUs }) {
+            let stamp = index.keyEvents[keyIdx]
+            let elapsed = us - stamp.tUs
+            if elapsed >= 0 && elapsed <= AppConstants.keystrokeDisplayDurationUs {
+                keystroke = stamp.combo
             }
         }
 
-        let samples = precomputedSamples ?? smoothedSamples(from: events)
-        guard !samples.isEmpty else {
+        guard !index.samples.isEmpty else {
             guard keystroke != nil || ripple != nil else { return nil }
             return CursorState(
                 x: 0.5,
@@ -153,9 +220,9 @@ public enum CursorSmoother {
             )
         }
 
-        let (cx, cy) = interpolatePosition(atUs: us, samples: samples)
+        let (cx, cy) = interpolatePosition(atUs: us, samples: index.samples)
         let opacity = idleFadeEnabled
-            ? computeIdleOpacity(atUs: us, events: events, samples: samples)
+            ? computeIdleOpacity(atUs: us, samples: index.samples, activeTimesUs: index.activeTimesUs)
             : 1.0
 
         return CursorState(
@@ -168,27 +235,27 @@ public enum CursorSmoother {
         )
     }
 
-    private static func computeIdleOpacity(
+    /// 计算给定源时间 `us` 处的平滑光标位置、点击波纹、快捷键文本与静止淡出不透明度。
+    public static func state(
         atUs us: Int64,
         events: [MouseEvent],
-        samples: [CursorSample]
-    ) -> Double {
-        var lastActiveUs = samples[0].tUs
-        var lastMovedSample = samples[0]
+        precomputedSamples: [CursorSample]? = nil,
+        idleFadeEnabled: Bool = false
+    ) -> CursorState? {
+        let index = buildIndex(from: events, precomputedSamples: precomputedSamples)
+        return state(atUs: us, index: index, idleFadeEnabled: idleFadeEnabled)
+    }
 
-        for sample in samples where sample.tUs <= us {
-            if hypot(sample.x - lastMovedSample.x, sample.y - lastMovedSample.y) >= 0.003 {
-                lastActiveUs = max(lastActiveUs, sample.tUs)
-                lastMovedSample = sample
-            }
-        }
-        for event in events where event.tUs <= us {
-            switch event.type {
-            case .leftDown, .leftUp, .scroll:
-                lastActiveUs = max(lastActiveUs, event.tUs)
-            case .move, .keyDown, .zoomBookmark:
-                continue
-            }
+    private static func computeIdleOpacity(
+        atUs us: Int64,
+        samples: [CursorSample],
+        activeTimesUs: [Int64]
+    ) -> Double {
+        let lastActiveUs: Int64
+        if let activeIdx = lastIndex(atOrBefore: us, count: activeTimesUs.count, timeAt: { activeTimesUs[$0] }) {
+            lastActiveUs = max(samples[0].tUs, activeTimesUs[activeIdx])
+        } else {
+            lastActiveUs = samples[0].tUs
         }
 
         let idleElapsed = us - lastActiveUs
@@ -196,6 +263,27 @@ public enum CursorSmoother {
         let fadeDuration = max(1, AppConstants.cursorIdleFadeDurationUs)
         let ramp = Double(idleElapsed - AppConstants.cursorIdleFadeDelayUs) / Double(fadeDuration)
         return max(0.0, min(1.0, 1.0 - ramp))
+    }
+
+    private static func lastIndex(
+        atOrBefore targetUs: Int64,
+        count: Int,
+        timeAt: (Int) -> Int64
+    ) -> Int? {
+        guard count > 0 else { return nil }
+        var low = 0
+        var high = count - 1
+        var result: Int?
+        while low <= high {
+            let mid = low + (high - low) / 2
+            if timeAt(mid) <= targetUs {
+                result = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return result
     }
 
     private static func interpolatePosition(atUs us: Int64, samples: [CursorSample]) -> (Double, Double) {

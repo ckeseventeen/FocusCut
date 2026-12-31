@@ -21,6 +21,8 @@ public final class TimelineSnapshotStore: Sendable {
         let transcriptBytes: Data?
     }
 
+    private static let logger = Logger(subsystem: "local.focuscut.core", category: "TimelineSnapshotStore")
+
     public let package: ProjectPackage
     public let retentionCount: Int
     private let stateLock: OSAllocatedUnfairLock<[RedoEntry]>
@@ -49,6 +51,11 @@ public final class TimelineSnapshotStore: Sendable {
 
     public var canRedo: Bool {
         stateLock.withLock { !$0.isEmpty }
+    }
+
+    /// 清空内存中的重做栈（供外部时间线/样式/文稿提交后保持跨栈一致性）。
+    public func clearRedoHistory() {
+        stateLock.withLock { $0.removeAll() }
     }
 
     /// 校验并提交新的 `Timeline`（可选同时快照并原子写入 `Transcript`）；不通过则绝不落盘。
@@ -81,7 +88,7 @@ public final class TimelineSnapshotStore: Sendable {
                 previousTimelineBytes = nil
             }
 
-            if let encodedTranscript, let createdSnapshot, manager.fileExists(atPath: package.transcriptJSON.path) {
+            if encodedTranscript != nil, let createdSnapshot, manager.fileExists(atPath: package.transcriptJSON.path) {
                 let previousTranscriptBytes = try Data(contentsOf: package.transcriptJSON)
                 let sidecar = Self.transcriptSidecarURL(for: createdSnapshot)
                 do {
@@ -91,9 +98,6 @@ public final class TimelineSnapshotStore: Sendable {
                     try? manager.removeItem(at: createdSnapshot)
                     throw error
                 }
-            } else if encodedTranscript != nil, let createdSnapshot {
-                // 无旧文稿时忽略 sidecar，保持现有撤销语义稳定。
-                _ = createdSnapshot
             }
 
             do {
@@ -117,15 +121,15 @@ public final class TimelineSnapshotStore: Sendable {
                 }
             }
 
-            if createdSnapshot != nil {
-                try pruneSnapshotsUnlocked()
-            }
             redoStack.removeAll()
+            if createdSnapshot != nil {
+                pruneSnapshotsBestEffortUnlocked()
+            }
             return encoded
         }
     }
 
-    /// 撤销一步，原子恢复上一个历史快照的原始字节（若存在配套文稿快照则一并还原）。
+    /// 撤销一步，原子恢复上一个历史快照的原始字节（若存在配套文稿快照则预校验后一并还原）。
     @discardableResult
     public func undo() throws -> (data: Data, timeline: Timeline) {
         try stateLock.withLock { redoStack in
@@ -147,7 +151,10 @@ public final class TimelineSnapshotStore: Sendable {
             var currentTranscriptBytes: Data?
             var restoredTranscriptBytes: Data?
             if manager.fileExists(atPath: sidecar.path) {
-                restoredTranscriptBytes = try Data(contentsOf: sidecar)
+                let sidecarBytes = try Data(contentsOf: sidecar)
+                // 写入磁盘前预校验 sidecar，避免破坏已恢复的 timeline.json。
+                _ = try JSONDecoder().decode(Transcript.self, from: sidecarBytes)
+                restoredTranscriptBytes = sidecarBytes
                 if manager.fileExists(atPath: package.transcriptJSON.path) {
                     currentTranscriptBytes = try Data(contentsOf: package.transcriptJSON)
                 }
@@ -161,15 +168,17 @@ public final class TimelineSnapshotStore: Sendable {
                     try? package.writeAtomically(currentBytes, to: package.timelineJSON)
                     throw error
                 }
-                try manager.removeItem(at: sidecar)
             }
             try manager.removeItem(at: latest)
+            if restoredTranscriptBytes != nil {
+                try? manager.removeItem(at: sidecar)
+            }
             redoStack.append(RedoEntry(timelineBytes: currentBytes, transcriptBytes: currentTranscriptBytes))
             return (restoredBytes, decoded)
         }
     }
 
-    /// 重做一步，先解码校验再落盘，并在存在配套文稿快照时同步重做 `transcript.json`。
+    /// 重做一步，先解码校验时间线与配套文稿再落盘。
     @discardableResult
     public func redo() throws -> (data: Data, timeline: Timeline) {
         try stateLock.withLock { redoStack in
@@ -177,8 +186,11 @@ public final class TimelineSnapshotStore: Sendable {
                 throw SnapshotError.nothingToRedo
             }
 
-            // 先解码确认快照合法，再动磁盘和重做栈。
+            // 先解码确认快照与配套文稿均合法，再动磁盘和重做栈。
             let decoded = try JSONDecoder().decode(Timeline.self, from: entry.timelineBytes)
+            if let nextTranscriptBytes = entry.transcriptBytes {
+                _ = try JSONDecoder().decode(Transcript.self, from: nextTranscriptBytes)
+            }
 
             let manager = FileManager.default
             var createdSnapshot: URL?
@@ -227,10 +239,10 @@ public final class TimelineSnapshotStore: Sendable {
                 }
             }
 
-            if createdSnapshot != nil {
-                try pruneSnapshotsUnlocked()
-            }
             _ = redoStack.popLast()
+            if createdSnapshot != nil {
+                pruneSnapshotsBestEffortUnlocked()
+            }
             return (entry.timelineBytes, decoded)
         }
     }
@@ -270,15 +282,19 @@ public final class TimelineSnapshotStore: Sendable {
         return destination
     }
 
-    private func pruneSnapshotsUnlocked() throws {
-        let manager = FileManager.default
-        let updated = try listSnapshotsUnlocked()
-        if updated.count > retentionCount {
-            let overflow = updated.count - retentionCount
-            for stale in updated.prefix(overflow) {
-                try manager.removeItem(at: stale)
-                try? manager.removeItem(at: Self.transcriptSidecarURL(for: stale))
+    private func pruneSnapshotsBestEffortUnlocked() {
+        do {
+            let manager = FileManager.default
+            let updated = try listSnapshotsUnlocked()
+            if updated.count > retentionCount {
+                let overflow = updated.count - retentionCount
+                for stale in updated.prefix(overflow) {
+                    try manager.removeItem(at: stale)
+                    try? manager.removeItem(at: Self.transcriptSidecarURL(for: stale))
+                }
             }
+        } catch {
+            Self.logger.warning("清理历史快照失败（不影响已提交的编辑）：\(error.localizedDescription, privacy: .public)")
         }
     }
 
