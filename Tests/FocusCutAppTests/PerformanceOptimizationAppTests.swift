@@ -147,24 +147,25 @@ struct PerformanceOptimizationAppTests {
         project.sourceDurationUs = 4_000_000
         project.style.portraitMode = "off"
         project.style.subtitlesBurnEnabled = true
-        project.tracks = []
+        project.tracks = [Track(id: "t_mac", type: .macScreen, file: "media/screen.png", startOffsetUs: 0)]
+        let screenImage = try makeSolidImage(width: 320, height: 180, r: 0.15, g: 0.2, b: 0.25)
         let timeline = Timeline(segments: [
             Segment(id: "seg_1", sourceStartUs: 0, sourceEndUs: 4_000_000, status: .keep, layout: .macWithPip)
         ])
 
         let noSub = try #require(FrameCanvasRenderer.renderFrame(
             sourceUs: 500_000, outputSize: CGSize(width: 320, height: 180),
-            project: project, timeline: timeline, screenImage: nil, context: ci,
+            project: project, timeline: timeline, screenImage: screenImage, context: ci,
             backdropCache: backdropCache, subtitleText: nil
         ))
         let sub1 = try #require(FrameCanvasRenderer.renderFrame(
             sourceUs: 500_000, outputSize: CGSize(width: 320, height: 180),
-            project: project, timeline: timeline, screenImage: nil, context: ci,
+            project: project, timeline: timeline, screenImage: screenImage, context: ci,
             backdropCache: backdropCache, subtitleText: "缓存字幕测试"
         ))
         let sub2 = try #require(FrameCanvasRenderer.renderFrame(
             sourceUs: 600_000, outputSize: CGSize(width: 320, height: 180),
-            project: project, timeline: timeline, screenImage: nil, context: ci,
+            project: project, timeline: timeline, screenImage: screenImage, context: ci,
             backdropCache: backdropCache, subtitleText: "缓存字幕测试"
         ))
 
@@ -231,7 +232,7 @@ struct PerformanceOptimizationAppTests {
             ],
             zooms: [
                 Zoom(id: "z2", sourceStartUs: 3_000_000, sourceEndUs: 4_000_000, targetPoint: TargetPoint(x: 0.5, y: 0.5), scale: 1.6),
-                Zoom(id: "z1", sourceStartUs: 500_000, sourceEndUs: 1_500_000, targetPoint: TargetPoint(x: 0.5, y: 0.5), scale: 1.4),
+                Zoom(id: "z1", sourceStartUs: 700_000, sourceEndUs: 1_500_000, targetPoint: TargetPoint(x: 0.5, y: 0.5), scale: 1.4),
             ]
         )
         let transcript = Transcript(

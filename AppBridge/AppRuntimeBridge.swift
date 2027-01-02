@@ -315,18 +315,20 @@ final class AppRuntimeBridge {
                 self.requestOpenEditorWindow()
 
                 if payload.hasChecksumsManifest {
-                    self.integrityVerifyTask = Task.detached(priority: .utility) { [weak self, weak model] in
-                        do {
-                            try MediaIntegrity.verify(in: pkg)
-                        } catch {
-                            let message = "原始素材完整性校验异常（D4）：\(error.localizedDescription)"
-                            await MainActor.run {
-                                guard let self, let model,
-                                      !Task.isCancelled,
-                                      self.openProjectGeneration == generation else { return }
-                                model.reportPipelineError(message)
+                    self.integrityVerifyTask = Task { [weak self, weak model] in
+                        let failureMessage: String? = await Task.detached(priority: .utility) {
+                            do {
+                                try MediaIntegrity.verify(in: pkg)
+                                return nil
+                            } catch {
+                                return "原始素材完整性校验异常（D4）：\(error.localizedDescription)"
                             }
-                        }
+                        }.value
+                        guard let self, let model,
+                              let failureMessage,
+                              !Task.isCancelled,
+                              self.openProjectGeneration == generation else { return }
+                        model.reportPipelineError(failureMessage)
                     }
                 }
 
