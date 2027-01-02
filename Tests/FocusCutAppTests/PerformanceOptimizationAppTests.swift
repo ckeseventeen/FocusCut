@@ -283,8 +283,8 @@ struct PerformanceOptimizationAppTests {
 
         let ci = CIContext(options: [.useSoftwareRenderer: false])
         let cursor = try await SequentialVideoFrameCursor.create(url: movURL, startOffsetUs: 0)
-        _ = try #require(cursor.image(atSourceUs: 0, context: ci))
-        _ = try #require(cursor.image(atSourceUs: 1_500_000, context: ci))
+        _ = try #require(try cursor.image(atSourceUs: 0, context: ci))
+        _ = try #require(try cursor.image(atSourceUs: 1_500_000, context: ci))
 
         #expect(cursor.materializedFrameCount == 2)
         #expect(cursor.skippedSampleCount > 0)
