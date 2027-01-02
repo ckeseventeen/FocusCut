@@ -83,16 +83,16 @@ struct PerformanceOptimizationCoreTests {
         let fastOut = AudioCrossfadeRenderer.render(
             timeline: timeline,
             sources: [
-                .init(wave: mic, startOffsetUs: 100_000, gain: 1.0),
-                .init(wave: silentBg, startOffsetUs: 0, gain: 1.0),
+                .init(wave: mic, startOffsetUs: 100_000, gain: 0.9),
+                .init(wave: silentBg, startOffsetUs: 0, gain: 0.9),
             ]
         )
-        // 混合采样率（附加一条 24kHz 极微弱非静音副轨强制走通用分支）
+        // 混合采样率（附加一条 24kHz 极微弱非静音副轨强制走通用分支，总增益 0.91 <= 1.0 避免触发归一化缩放）
         let quiet24k = PCMWaveFile(sampleRate: 24_000, channels: 1, bitsPerSample: 24, samples: [Int32](repeating: 17, count: 24_000))
         let genericOut = AudioCrossfadeRenderer.render(
             timeline: timeline,
             sources: [
-                .init(wave: mic, startOffsetUs: 100_000, gain: 1.0),
+                .init(wave: mic, startOffsetUs: 100_000, gain: 0.9),
                 .init(wave: quiet24k, startOffsetUs: 100_000, gain: 0.01),
             ]
         )
@@ -102,7 +102,7 @@ struct PerformanceOptimizationCoreTests {
         #expect(abs(fastOut.samples[0]) == 0) // 淡入起点为 0
         #expect(abs(fastOut.samples[fastOut.frameCount - 1]) == 0) // 淡出终点为 0
         for i in stride(from: 0, to: fastOut.frameCount, by: 37) {
-            #expect(abs(fastOut.samples[i] - genericOut.samples[i]) <= 200)
+            #expect(abs(fastOut.samples[i] - genericOut.samples[i]) <= 1)
         }
     }
 

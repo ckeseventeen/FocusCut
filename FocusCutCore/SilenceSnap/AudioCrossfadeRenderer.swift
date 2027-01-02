@@ -125,9 +125,15 @@ public enum AudioCrossfadeRenderer {
                     for channel in 0..<outputChannels {
                         var mixed = 0.0
                         for src in preparedSources {
-                            let relativeUs = sourceUs - src.startOffsetUs
-                            guard relativeUs >= 0 else { continue }
-                            let sourceFrame = frameIndex(relativeUs, sampleRate: src.sampleRate)
+                            let sourceFrame: Int
+                            if src.sampleRate == outputRate {
+                                sourceFrame = startFrame + localFrame - src.startOffsetFrame
+                                guard sourceFrame >= 0 else { continue }
+                            } else {
+                                let relativeUs = sourceUs - src.startOffsetUs
+                                guard relativeUs >= 0 else { continue }
+                                sourceFrame = frameIndex(relativeUs, sampleRate: src.sampleRate)
+                            }
                             guard sourceFrame < src.frameCount else { continue }
                             let sourceChannel = src.channels == 1 ? 0 : min(channel, src.channels - 1)
                             let sampleIndex = sourceFrame * src.channels + sourceChannel
