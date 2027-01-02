@@ -134,13 +134,17 @@ struct TranscriptPane: View {
                     action: { model.requestTranscribe() }
                 )
             } else if isOffscreenShot {
-                segmentsStack
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .clipped()
+                VStack(alignment: .leading, spacing: tokens.spacing.xs) {
+                    segmentsListContent
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
             } else {
                 ScrollView(.vertical) {
-                    segmentsStack
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    LazyVStack(alignment: .leading, spacing: tokens.spacing.xs) {
+                        segmentsListContent
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -174,95 +178,39 @@ struct TranscriptPane: View {
         )
     }
 
-    private var segmentsStack: some View {
+    @ViewBuilder
+    private var segmentsListContent: some View {
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let grouped = groupedSegments(filtering: trimmedQuery)
-        let orphaned = orphanedWordIndices(filtering: trimmedQuery)
+        let buckets = filteredBuckets(query: trimmedQuery)
+        let orphaned = filteredOrphanIndices(query: trimmedQuery)
 
-        return VStack(alignment: .leading, spacing: tokens.spacing.xs) {
-            if !trimmedQuery.isEmpty && grouped.isEmpty && orphaned.isEmpty {
-                Text("未找到包含“\(trimmedQuery)”的文字")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
-            } else {
-                ForEach(grouped, id: \.segment.id) { entry in
-                    segmentCard(segment: entry.segment, wordIndices: entry.indices, query: trimmedQuery)
-                }
-
-                if !orphaned.isEmpty {
-                    flowCard(wordIndices: orphaned, query: trimmedQuery)
-                }
-            }
-        }
-    }
-
-    private func segmentCard(segment: Segment, wordIndices: [Int], query: String) -> some View {
-        let isCut = segment.status == .cut
-        let isActive = segment.range.contains(model.playheadUs)
-
-        return VStack(alignment: .leading, spacing: tokens.spacing.xs) {
-            HStack(spacing: 6) {
-                Button(Timecode.string(us: segment.sourceStartUs)) {
-                    model.playheadUs = segment.sourceStartUs
-                }
-                .font(.caption.monospacedDigit())
-                .buttonStyle(.plain)
-                .foregroundStyle(isCut ? Color.secondary : Color.accentColor)
-
-                if let reason = segment.reason, !reason.isEmpty {
-                    Text(reason)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(isCut ? tokens.palette.textWeak : tokens.palette.textSecondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 0)
-
-                if isCut {
-                    Button("恢复", systemImage: "arrow.uturn.backward") {
-                        model.restore(segmentID: segment.id)
-                    }
-                    .buttonStyle(.plain)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                } else if let layout = segment.layout {
-                    Button(layout == .iosShowcase ? "iOS" : "Mac", systemImage: layout == .iosShowcase ? "iphone" : "macbook") {
-                        model.toggleLayout(segmentID: segment.id)
-                    }
-                    .buttonStyle(.plain)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .help("切换该段画面布局")
-                }
-            }
-
-            if !wordIndices.isEmpty {
-                TranscriptWordFlow(
-                    spaceID: "seg-\(segment.id)",
+        if !trimmedQuery.isEmpty && buckets.isEmpty && orphaned.isEmpty {
+            Text("未找到包含“\(trimmedQuery)”的文字")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 8)
+        } else {
+            ForEach(buckets) { bucket in
+                TranscriptSegmentCardView(
+                    segment: bucket.segment,
+                    wordIndices: bucket.wordIndices,
                     model: model,
-                    wordIndices: wordIndices,
-                    searchQuery: query,
+                    query: trimmedQuery,
+                    onFocusTranscript: { isTranscriptFocused = true },
+                    onBeginRename: { beginRename(wordAt: $0) }
+                )
+            }
+
+            if !orphaned.isEmpty {
+                TranscriptOrphanFlowCardView(
+                    wordIndices: orphaned,
+                    model: model,
+                    query: trimmedQuery,
                     onFocusTranscript: { isTranscriptFocused = true },
                     onBeginRename: { beginRename(wordAt: $0) }
                 )
             }
         }
-        .modifier(SegmentGroupStyle(isCut: isCut, isActive: isActive, isOffscreenShot: isOffscreenShot))
-    }
-
-    private func flowCard(wordIndices: [Int], query: String) -> some View {
-        GroupBox {
-            TranscriptWordFlow(
-                spaceID: "orphan-flow",
-                model: model,
-                wordIndices: wordIndices,
-                searchQuery: query,
-                onFocusTranscript: { isTranscriptFocused = true },
-                onBeginRename: { beginRename(wordAt: $0) }
-            )
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func transcribingContent(doneUs: Int64, totalUs: Int64) -> some View {
@@ -312,27 +260,22 @@ struct TranscriptPane: View {
         .padding(.top, tokens.spacing.xxs)
     }
 
-    // MARK: - 段落归组
+    // MARK: - 段落归组（复用 EditorModel 预分组缓存，仅搜索时过滤）
 
-    private struct SegmentWords {
-        let segment: Segment
-        let indices: [Int]
-    }
-
-    private func groupedSegments(filtering query: String) -> [SegmentWords] {
-        model.timeline.segments.compactMap { seg in
-            let indices = model.words.indices.filter { seg.range.contains(model.words[$0].startUs) }
-            if !query.isEmpty && !indices.contains(where: { model.words[$0].text.localizedCaseInsensitiveContains(query) }) {
-                return nil
-            }
-            return SegmentWords(segment: seg, indices: indices)
+    private func filteredBuckets(query: String) -> [SegmentWordBucket] {
+        guard !query.isEmpty else { return model.transcriptSegmentBuckets }
+        let words = model.words
+        return model.transcriptSegmentBuckets.compactMap { bucket in
+            let matches = bucket.wordIndices.contains { words[$0].text.localizedCaseInsensitiveContains(query) }
+            return matches ? bucket : nil
         }
     }
 
-    private func orphanedWordIndices(filtering query: String) -> [Int] {
-        let indices = model.words.indices.filter { model.segmentIndex(containingWordAt: $0) == nil }
-        guard !query.isEmpty else { return indices }
-        return indices.contains { model.words[$0].text.localizedCaseInsensitiveContains(query) } ? indices : []
+    private func filteredOrphanIndices(query: String) -> [Int] {
+        let orphans = model.orphanedWordIndices
+        guard !query.isEmpty else { return orphans }
+        let words = model.words
+        return orphans.contains { words[$0].text.localizedCaseInsensitiveContains(query) } ? orphans : []
     }
 
     private func beginRename(wordAt index: Int) {

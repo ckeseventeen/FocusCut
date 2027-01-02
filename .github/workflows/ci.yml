@@ -45,6 +45,7 @@ jobs:
             -only-testing:FocusCutAppTests/RecorderAndLibraryTests \
             -only-testing:FocusCutAppTests/ProposalReviewAndExportTests \
             -only-testing:FocusCutAppTests/ReviewFixRound2AppTests \
+            -only-testing:FocusCutAppTests/PerformanceOptimizationAppTests \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_IDENTITY="-"
 

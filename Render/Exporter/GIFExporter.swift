@@ -45,12 +45,24 @@ public enum GIFExporter {
             sum + max(1, clock.frameCount(durationUs: seg.range.durationUs))
         }
 
-        let screenCursor = try await makeCursor(for: .macScreen, package: package, project: project)
-        let iosCursor = try await makeCursor(for: .iosScreen, package: package, project: project)
-        let cameraCursor = try await makeCursor(for: .camera, package: package, project: project)
-        let staticScreen = MediaTrackImageLoader.loadStaticTrackImage(for: .macScreen, package: package, project: project)
-        let staticIOS = MediaTrackImageLoader.loadStaticTrackImage(for: .iosScreen, package: package, project: project)
-        let staticCamera = MediaTrackImageLoader.loadStaticTrackImage(for: .camera, package: package, project: project)
+        let hasScreenTrack = project.tracks.contains { $0.type == .macScreen || $0.type == .iosScreen }
+        let hasCameraTrack = project.tracks.contains { $0.type == .camera }
+        let isCameraOnly = !hasScreenTrack && hasCameraTrack
+        let hasIOSTrack = project.tracks.contains { $0.type == .iosScreen }
+        let needsMacCursor = !isCameraOnly && keepSegments.contains { seg in
+            (seg.layout ?? .macWithPip) == .macWithPip || !hasIOSTrack
+        }
+        let needsIOSCursor = !isCameraOnly && keepSegments.contains { ($0.layout ?? .macWithPip) == .iosShowcase }
+        let needsCameraCursor = isCameraOnly || (
+            project.style.portraitMode != "off" && keepSegments.contains { ($0.layout ?? .macWithPip) == .macWithPip }
+        )
+
+        let screenCursor = try await makeCursor(for: .macScreen, package: package, project: project, createReader: needsMacCursor)
+        let iosCursor = try await makeCursor(for: .iosScreen, package: package, project: project, createReader: needsIOSCursor)
+        let cameraCursor = try await makeCursor(for: .camera, package: package, project: project, createReader: needsCameraCursor)
+        let staticScreen = needsMacCursor ? MediaTrackImageLoader.loadStaticTrackImage(for: .macScreen, package: package, project: project) : nil
+        let staticIOS = needsIOSCursor ? MediaTrackImageLoader.loadStaticTrackImage(for: .iosScreen, package: package, project: project) : nil
+        let staticCamera = needsCameraCursor ? MediaTrackImageLoader.loadStaticTrackImage(for: .camera, package: package, project: project) : nil
         let customWallpaper = MediaTrackImageLoader.loadCustomWallpaper(for: project.style, in: package)
 
         guard let destination = CGImageDestinationCreateWithURL(
@@ -76,6 +88,7 @@ public enum GIFExporter {
 
         let ciContext = CIContext(options: [.useSoftwareRenderer: false])
         let backdropCache = FrameBackdropCache()
+        let portraitCache = PortraitRenderCache()
         let cursorIndex = CursorSmoother.buildIndex(from: events)
 
         var frameCount = 0
@@ -114,6 +127,7 @@ public enum GIFExporter {
                         portraitQuality: .preview,
                         context: ciContext,
                         backdropCache: backdropCache,
+                        portraitCache: portraitCache,
                         redactions: overlays.redactions,
                         callouts: overlays.callouts,
                         subtitleText: activeSubtitle,
@@ -150,7 +164,8 @@ public enum GIFExporter {
     private static func makeCursor(
         for type: TrackType,
         package: ProjectPackage,
-        project: Project
+        project: Project,
+        createReader: Bool
     ) async throws -> SequentialVideoFrameCursor? {
         guard let track = project.tracks.first(where: { $0.type == type }),
               MediaTrackImageLoader.isVideoTrack(track) else {
@@ -160,6 +175,7 @@ public enum GIFExporter {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw VideoExportError.cannotCreateWriter("缺少声明的视频轨文件：\(track.file)")
         }
+        guard createReader else { return nil }
         return try await SequentialVideoFrameCursor.create(url: url, startOffsetUs: track.startOffsetUs)
     }
 }

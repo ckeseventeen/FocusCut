@@ -54,8 +54,9 @@ public struct OnDeviceSpeechTranscriber: AudioTranscriber {
         let maxDurationUs = project.sourceDurationUs > 0
             ? project.sourceDurationUs
             : (startOffsetUs + wave.durationUs)
+        let localSilences = SilenceDetector.detect(in: wave)
         let silences = Self.shiftAndClamp(
-            SilenceDetector.detect(in: wave),
+            localSilences,
             offsetUs: startOffsetUs,
             maxDurationUs: maxDurationUs
         )
@@ -68,7 +69,6 @@ public struct OnDeviceSpeechTranscriber: AudioTranscriber {
         }
 
         let resolvedLanguage = Self.resolvedLocaleIdentifier(for: language)
-        let localSilences = SilenceDetector.detect(in: wave)
         let chunks = SpeechChunkPlanner.planChunks(durationUs: totalUs, silences: localSilences)
         var allWords: [Word] = []
 

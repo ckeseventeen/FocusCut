@@ -56,6 +56,8 @@ public final class FocusCutCompositionInstruction: NSObject, AVVideoCompositionI
 public final class FocusCutVideoCompositor: NSObject, AVVideoCompositing {
 
     private static let threadContextKey = "local.focuscut.compositor.ciContext"
+    private static let threadBackdropKey = "local.focuscut.compositor.backdropCache"
+    private static let threadPortraitKey = "local.focuscut.compositor.portraitCache"
 
     private static func threadLocalCIContext() -> CIContext {
         let dict = Thread.current.threadDictionary
@@ -64,6 +66,26 @@ public final class FocusCutVideoCompositor: NSObject, AVVideoCompositing {
         }
         let created = CIContext(options: [.useSoftwareRenderer: false])
         dict[threadContextKey] = created
+        return created
+    }
+
+    private static func threadLocalBackdropCache() -> FrameBackdropCache {
+        let dict = Thread.current.threadDictionary
+        if let existing = dict[threadBackdropKey] as? FrameBackdropCache {
+            return existing
+        }
+        let created = FrameBackdropCache()
+        dict[threadBackdropKey] = created
+        return created
+    }
+
+    private static func threadLocalPortraitCache() -> PortraitRenderCache {
+        let dict = Thread.current.threadDictionary
+        if let existing = dict[threadPortraitKey] as? PortraitRenderCache {
+            return existing
+        }
+        let created = PortraitRenderCache()
+        dict[threadPortraitKey] = created
         return created
     }
 
@@ -85,6 +107,8 @@ public final class FocusCutVideoCompositor: NSObject, AVVideoCompositing {
         }
 
         let ciContext = Self.threadLocalCIContext()
+        let backdropCache = Self.threadLocalBackdropCache()
+        let portraitCache = Self.threadLocalPortraitCache()
         let compositionUs = Int64(
             CMTimeConvertScale(asyncVideoCompositionRequest.compositionTime, timescale: 1_000_000, method: .default).value
         )
@@ -126,7 +150,9 @@ public final class FocusCutVideoCompositor: NSObject, AVVideoCompositing {
             smoothedCursorSamples: instruction.smoothedCursorSamples,
             cursorIndex: instruction.cursorIndex,
             portraitQuality: .preview,
-            context: ciContext
+            context: ciContext,
+            backdropCache: backdropCache,
+            portraitCache: portraitCache
         )
         if ok {
             asyncVideoCompositionRequest.finish(withComposedVideoFrame: outputBuffer)
@@ -138,18 +164,18 @@ public final class FocusCutVideoCompositor: NSObject, AVVideoCompositing {
     /// 将时间线时间（compositionTime，微秒）映射回对应的源媒体时间（D3）。
     public static func sourceTimeUs(forCompositionUs compositionUs: Int64, timeline: Timeline) -> Int64 {
         let clamped = max(0, compositionUs)
-        let keepSegments = timeline.segments.filter { $0.status == .keep && $0.range.isOrdered }
-        guard !keepSegments.isEmpty else { return clamped }
-
         var remaining = clamped
-        for segment in keepSegments {
+        var lastKeep: Segment?
+
+        for segment in timeline.segments where segment.status == .keep && segment.range.isOrdered {
+            lastKeep = segment
             let dur = segment.range.durationUs
             if remaining < dur {
                 return segment.sourceStartUs + remaining
             }
             remaining -= dur
         }
-        if let last = keepSegments.last {
+        if let last = lastKeep {
             return max(last.sourceStartUs, last.sourceEndUs - 1)
         }
         return clamped

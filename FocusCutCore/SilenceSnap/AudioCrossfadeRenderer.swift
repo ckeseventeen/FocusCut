@@ -33,7 +33,7 @@ public enum AudioCrossfadeRenderer {
                 && $0.wave.sampleRate > 0
                 && $0.wave.channels > 0
                 && $0.wave.frameCount > 0
-                && $0.wave.peak(inFrames: 0..<$0.wave.frameCount) > 16
+                && $0.wave.hasSignal(above: 16)
         }
         let referenceSource = activeSources.first ?? sources.first {
             $0.wave.sampleRate > 0 && $0.wave.channels > 0
@@ -48,6 +48,20 @@ public enum AudioCrossfadeRenderer {
         let hasTrailingCut = orderedSegments.last?.status == .cut
         let totalGain = activeSources.reduce(0.0) { $0 + $1.gain }
         let mixNormalizer = totalGain > 1.0 ? (1.0 / totalGain) : 1.0
+        let preparedSources = activeSources.map { source in
+            PreparedSource(
+                wave: source.wave,
+                channels: source.wave.channels,
+                frameCount: source.wave.frameCount,
+                sampleRate: source.wave.sampleRate,
+                sampleCount: source.wave.samples.count,
+                startOffsetUs: source.startOffsetUs,
+                startOffsetFrame: Int(source.startOffsetUs * Int64(outputRate) / 1_000_000),
+                gainScale: (source.wave.bitsPerSample == 16 ? 256.0 : 1.0) * source.gain * mixNormalizer
+            )
+        }
+        let allSameSampleRate = preparedSources.allSatisfy { $0.sampleRate == outputRate }
+
         let totalFrames = keepSegments.reduce(0) { partial, segment in
             partial + max(0, frameIndex(segment.sourceEndUs, sampleRate: outputRate)
                 - frameIndex(segment.sourceStartUs, sampleRate: outputRate))
@@ -71,40 +85,75 @@ public enum AudioCrossfadeRenderer {
             let fadeInFrames = needsFadeIn ? min(desiredFadeFrames, frameCount / 2) : 0
             let fadeOutFrames = needsFadeOut ? min(desiredFadeFrames, frameCount / 2) : 0
 
-            for localFrame in 0..<frameCount {
-                let sourceUs = segment.sourceStartUs
-                    + Int64(localFrame) * 1_000_000 / Int64(outputRate)
-                var gain = 1.0
-                if fadeInFrames > 0 && localFrame < fadeInFrames {
-                    gain *= Double(localFrame) / Double(fadeInFrames)
-                }
-                if fadeOutFrames > 0 && localFrame >= frameCount - fadeOutFrames {
-                    gain *= Double(frameCount - 1 - localFrame) / Double(fadeOutFrames)
-                }
-
-                for channel in 0..<outputChannels {
-                    var mixed = 0.0
-                    for source in activeSources {
-                        let relativeUs = sourceUs - source.startOffsetUs
-                        guard relativeUs >= 0 else { continue }
-                        let sourceFrame = frameIndex(relativeUs, sampleRate: source.wave.sampleRate)
-                        guard sourceFrame < source.wave.frameCount else { continue }
-                        let sourceChannel = source.wave.channels == 1 ? 0 : min(channel, source.wave.channels - 1)
-                        let sampleIndex = sourceFrame * source.wave.channels + sourceChannel
-                        guard sampleIndex < source.wave.samples.count else { continue }
-
-                        let sample = source.wave.samples[sampleIndex]
-                        let scaled = source.wave.bitsPerSample == 16 ? Int64(sample) * 256 : Int64(sample)
-                        mixed += Double(scaled) * gain * source.gain * mixNormalizer
+            if allSameSampleRate {
+                for localFrame in 0..<frameCount {
+                    var gain = 1.0
+                    if fadeInFrames > 0 && localFrame < fadeInFrames {
+                        gain *= Double(localFrame) / Double(fadeInFrames)
                     }
-                    let destination = (outputFrame + localFrame) * outputChannels + channel
-                    output[destination] = Int32(max(-8_388_608, min(8_388_607, mixed.rounded())))
+                    if fadeOutFrames > 0 && localFrame >= frameCount - fadeOutFrames {
+                        gain *= Double(frameCount - 1 - localFrame) / Double(fadeOutFrames)
+                    }
+                    let timelineFrame = startFrame + localFrame
+
+                    for channel in 0..<outputChannels {
+                        var mixed = 0.0
+                        for src in preparedSources {
+                            let sourceFrame = timelineFrame - src.startOffsetFrame
+                            guard sourceFrame >= 0, sourceFrame < src.frameCount else { continue }
+                            let sourceChannel = src.channels == 1 ? 0 : min(channel, src.channels - 1)
+                            let sampleIndex = sourceFrame * src.channels + sourceChannel
+                            guard sampleIndex < src.sampleCount else { continue }
+                            mixed += Double(src.wave.samples[sampleIndex]) * src.gainScale * gain
+                        }
+                        let destination = (outputFrame + localFrame) * outputChannels + channel
+                        output[destination] = Int32(max(-8_388_608, min(8_388_607, mixed.rounded())))
+                    }
+                }
+            } else {
+                for localFrame in 0..<frameCount {
+                    let sourceUs = segment.sourceStartUs
+                        + Int64(localFrame) * 1_000_000 / Int64(outputRate)
+                    var gain = 1.0
+                    if fadeInFrames > 0 && localFrame < fadeInFrames {
+                        gain *= Double(localFrame) / Double(fadeInFrames)
+                    }
+                    if fadeOutFrames > 0 && localFrame >= frameCount - fadeOutFrames {
+                        gain *= Double(frameCount - 1 - localFrame) / Double(fadeOutFrames)
+                    }
+
+                    for channel in 0..<outputChannels {
+                        var mixed = 0.0
+                        for src in preparedSources {
+                            let relativeUs = sourceUs - src.startOffsetUs
+                            guard relativeUs >= 0 else { continue }
+                            let sourceFrame = frameIndex(relativeUs, sampleRate: src.sampleRate)
+                            guard sourceFrame < src.frameCount else { continue }
+                            let sourceChannel = src.channels == 1 ? 0 : min(channel, src.channels - 1)
+                            let sampleIndex = sourceFrame * src.channels + sourceChannel
+                            guard sampleIndex < src.sampleCount else { continue }
+                            mixed += Double(src.wave.samples[sampleIndex]) * src.gainScale * gain
+                        }
+                        let destination = (outputFrame + localFrame) * outputChannels + channel
+                        output[destination] = Int32(max(-8_388_608, min(8_388_607, mixed.rounded())))
+                    }
                 }
             }
             outputFrame += frameCount
         }
 
         return PCMWaveFile(sampleRate: outputRate, channels: outputChannels, bitsPerSample: 24, samples: output)
+    }
+
+    private struct PreparedSource {
+        let wave: PCMWaveFile
+        let channels: Int
+        let frameCount: Int
+        let sampleRate: Int
+        let sampleCount: Int
+        let startOffsetUs: Int64
+        let startOffsetFrame: Int
+        let gainScale: Double
     }
 
     private static func frameIndex(_ timeUs: Int64, sampleRate: Int) -> Int {

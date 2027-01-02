@@ -56,6 +56,8 @@ actor PreviewRenderWorker {
 
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let backdropCache = FrameBackdropCache()
+    private let portraitCache = PortraitRenderCache()
+    private var frameCache = PreviewFrameCache()
     private var cacheEpoch: UInt64 = 0
     private var cachedRootPath: String?
     private var assets: [String: AVURLAsset] = [:]
@@ -75,11 +77,18 @@ actor PreviewRenderWorker {
     private var cachedChapterTelemetryStamp: FileStamp?
     private var cachedChapters: [VideoChapter] = []
 
+    func cacheStats() -> (frameHits: Int, frameMisses: Int, portraitHits: Int, portraitMisses: Int) {
+        (frameCache.hits, frameCache.misses, portraitCache.cacheHits, portraitCache.cacheMisses)
+    }
+
     func resetCache() {
         cacheEpoch &+= 1
         for generator in generators.values {
             generator.cancelAllCGImageGeneration()
         }
+        backdropCache.reset()
+        portraitCache.reset()
+        frameCache.reset()
         cachedRootPath = nil
         assets.removeAll()
         generators.removeAll()
@@ -106,21 +115,42 @@ actor PreviewRenderWorker {
             cachedRootPath = request.package.root.path
         }
         let epoch = cacheEpoch
+        let demand = PreviewTrackDemand.resolve(
+            project: request.project,
+            timeline: request.timeline,
+            sourceUs: request.sourceUs
+        )
 
-        async let screenTask = extractVisualFrame(
-            package: request.package, project: request.project,
-            type: .macScreen, sourceUs: request.sourceUs, epoch: epoch
-        )
-        async let iosTask = extractVisualFrame(
-            package: request.package, project: request.project,
-            type: .iosScreen, sourceUs: request.sourceUs, epoch: epoch
-        )
-        async let camTask = extractVisualFrame(
-            package: request.package, project: request.project,
-            type: .camera, sourceUs: request.sourceUs, epoch: epoch
-        )
-        let (screenCG, iosCG, camCG) = await (screenTask, iosTask, camTask)
+        async let screenTask: CGImage? = demand.needsMac
+            ? extractVisualFrame(
+                package: request.package, project: request.project,
+                type: .macScreen, sourceUs: request.sourceUs, epoch: epoch
+            )
+            : nil
+        async let iosTask: CGImage? = demand.needsIOS
+            ? extractVisualFrame(
+                package: request.package, project: request.project,
+                type: .iosScreen, sourceUs: request.sourceUs, epoch: epoch
+            )
+            : nil
+        async let camTask: CGImage? = demand.needsCamera
+            ? extractVisualFrame(
+                package: request.package, project: request.project,
+                type: .camera, sourceUs: request.sourceUs, epoch: epoch
+            )
+            : nil
+        var (screenCG, iosCG, camCG) = await (screenTask, iosTask, camTask)
         guard !Task.isCancelled, epoch == cacheEpoch else { return nil }
+
+        // 与 FrameCanvasRenderer 一致：iosShowcase 无有效 iOS 帧时回退解码 Mac 屏幕帧。
+        if !demand.needsMac && demand.layout == .iosShowcase && iosCG == nil
+            && request.project.tracks.contains(where: { $0.type == .macScreen }) {
+            screenCG = await extractVisualFrame(
+                package: request.package, project: request.project,
+                type: .macScreen, sourceUs: request.sourceUs, epoch: epoch
+            )
+            guard !Task.isCancelled, epoch == cacheEpoch else { return nil }
+        }
 
         let wallpaperCG = loadCustomWallpaper(for: request.project.style, in: request.package)
         let redactions = loadCachedRedactions(in: request.package)
@@ -141,7 +171,8 @@ actor PreviewRenderWorker {
             wallpaperImage: wallpaperCG, events: request.events,
             smoothedCursorSamples: request.smoothedCursorSamples, cursorIndex: request.cursorIndex,
             portraitQuality: .preview, context: ciContext, backdropCache: backdropCache,
-            redactions: redactions, callouts: callouts, subtitleText: subtitleText, chapters: chapters
+            portraitCache: portraitCache, redactions: redactions, callouts: callouts,
+            subtitleText: subtitleText, chapters: chapters
         )
     }
 
@@ -158,9 +189,17 @@ actor PreviewRenderWorker {
         guard MediaTrackImageLoader.isVideoTrack(track) else { return nil }
 
         let url = package.trackURL(track)
+        let genKey = "\(type.rawValue):\(url.path)"
+        if type == .camera && sourceUs < track.startOffsetUs { return nil }
+        let mediaUs = max(0, sourceUs - track.startOffsetUs)
+        let toleranceUs: Int64 = (type == .camera && mediaUs < 2_000_000) ? 0 : 100_000
+        let cacheKey = PreviewFrameCache.Key(genKey: genKey, mediaUs: mediaUs, toleranceUs: toleranceUs)
+        if let cached = frameCache.lookup(cacheKey) {
+            return cached
+        }
+
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
 
-        let genKey = "\(type.rawValue):\(url.path)"
         let generator: AVAssetImageGenerator
         if let existing = generators[genKey] {
             generator = existing
@@ -180,11 +219,9 @@ actor PreviewRenderWorker {
             generator = created
         }
 
-        if type == .camera && sourceUs < track.startOffsetUs { return nil }
-        let mediaUs = max(0, sourceUs - track.startOffsetUs)
-        let tolerance = (type == .camera && mediaUs < 2_000_000)
+        let tolerance = toleranceUs == 0
             ? CMTime.zero
-            : CMTime(value: 100_000, timescale: 1_000_000)
+            : CMTime(value: toleranceUs, timescale: 1_000_000)
         generator.requestedTimeToleranceBefore = tolerance
         generator.requestedTimeToleranceAfter = tolerance
         let time = CMTime(value: mediaUs, timescale: 1_000_000)
@@ -195,6 +232,9 @@ actor PreviewRenderWorker {
             generator.generateCGImageAsynchronously(for: time, completionHandler: completion)
         }
         guard !Task.isCancelled, epoch == cacheEpoch else { return nil }
+        if let image {
+            frameCache.insert(image, for: cacheKey)
+        }
         return image
     }
 

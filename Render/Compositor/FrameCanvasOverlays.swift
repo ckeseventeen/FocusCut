@@ -57,10 +57,17 @@ enum FrameCanvasOverlays {
         text: String,
         canvasSize: CGSize,
         hasKeystrokePill: Bool,
+        backdropCache: FrameBackdropCache? = nil,
         in cg: CGContext
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+
+        let cacheKey = "\(Int(canvasSize.width.rounded()))x\(Int(canvasSize.height.rounded()))_\(hasKeystrokePill ? 1 : 0)_\(trimmed)"
+        if let cached = backdropCache?.cachedSubtitle(for: cacheKey) {
+            FrameCanvasPrimitives.drawCGImageFlipped(cached.image, in: cached.rect, cg: cg)
+            return
+        }
 
         let fontSize = max(18.0, canvasSize.height * 0.036)
         let font = CTFontCreateWithName("PingFangSC-Semibold" as CFString, fontSize, nil)
@@ -94,28 +101,60 @@ enum FrameCanvasOverlays {
             height: boxH
         )
 
-        cg.saveGState()
-        cg.setFillColor(CGColor(red: 0.06, green: 0.07, blue: 0.09, alpha: 0.78))
-        cg.addPath(FrameCanvasPrimitives.clampedRoundedRectPath(boxRect, radius: min(16, boxH * 0.32)))
-        cg.fillPath()
-        cg.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.18))
-        cg.setLineWidth(1.0)
-        cg.addPath(FrameCanvasPrimitives.clampedRoundedRectPath(boxRect, radius: min(16, boxH * 0.32)))
-        cg.strokePath()
+        func renderBanner(into targetCG: CGContext) {
+            targetCG.saveGState()
+            targetCG.setFillColor(CGColor(red: 0.06, green: 0.07, blue: 0.09, alpha: 0.78))
+            targetCG.addPath(FrameCanvasPrimitives.clampedRoundedRectPath(boxRect, radius: min(16, boxH * 0.32)))
+            targetCG.fillPath()
+            targetCG.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.18))
+            targetCG.setLineWidth(1.0)
+            targetCG.addPath(FrameCanvasPrimitives.clampedRoundedRectPath(boxRect, radius: min(16, boxH * 0.32)))
+            targetCG.strokePath()
 
-        var yCursor = boxRect.minY + padY
-        for (ctLine, bounds) in ctLines {
-            let drawX = boxRect.midX - bounds.width * 0.5 - bounds.minX
-            let baselineY = yCursor + bounds.height + bounds.minY
-            cg.saveGState()
-            cg.translateBy(x: drawX, y: baselineY)
-            cg.scaleBy(x: 1, y: -1)
-            cg.textPosition = .zero
-            CTLineDraw(ctLine, cg)
-            cg.restoreGState()
-            yCursor += bounds.height + lineSpacing
+            var yCursor = boxRect.minY + padY
+            for (ctLine, bounds) in ctLines {
+                let drawX = boxRect.midX - bounds.width * 0.5 - bounds.minX
+                let baselineY = yCursor + bounds.height + bounds.minY
+                targetCG.saveGState()
+                targetCG.translateBy(x: drawX, y: baselineY)
+                targetCG.scaleBy(x: 1, y: -1)
+                targetCG.textPosition = .zero
+                CTLineDraw(ctLine, targetCG)
+                targetCG.restoreGState()
+                yCursor += bounds.height + lineSpacing
+            }
+            targetCG.restoreGState()
         }
-        cg.restoreGState()
+
+        if let backdropCache {
+            let strokePad: CGFloat = 2.0
+            let originX = (boxRect.minX - strokePad).rounded(.down)
+            let originY = (boxRect.minY - strokePad).rounded(.down)
+            let bitmapW = max(2, Int((boxRect.maxX + strokePad - originX).rounded(.up)))
+            let bitmapH = max(2, Int((boxRect.maxY + strokePad - originY).rounded(.up)))
+            if let spriteCG = CGContext(
+                data: nil,
+                width: bitmapW,
+                height: bitmapH,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) {
+                spriteCG.translateBy(x: 0, y: CGFloat(bitmapH))
+                spriteCG.scaleBy(x: 1, y: -1)
+                spriteCG.translateBy(x: -originX, y: -originY)
+                renderBanner(into: spriteCG)
+                if let image = spriteCG.makeImage() {
+                    let spriteRect = CGRect(x: originX, y: originY, width: CGFloat(bitmapW), height: CGFloat(bitmapH))
+                    backdropCache.storeSubtitle(image, key: cacheKey, rect: spriteRect)
+                    FrameCanvasPrimitives.drawCGImageFlipped(image, in: spriteRect, cg: cg)
+                    return
+                }
+            }
+        }
+
+        renderBanner(into: cg)
     }
 
     // MARK: - 内部实现

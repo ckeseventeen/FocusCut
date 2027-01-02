@@ -115,7 +115,11 @@ final class ExportModel {
         return destinationURL.lastPathComponent
     }
 
-    func updateTimelineDuration(_ us: Int64) { timelineDurationUs = max(0, us) }
+    func updateTimelineDuration(_ us: Int64) {
+        let clamped = max(0, us)
+        guard clamped != timelineDurationUs else { return }
+        timelineDurationUs = clamped
+    }
 
     func chooseDestination() {
         guard !isRunning else { return }

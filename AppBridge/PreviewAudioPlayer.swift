@@ -26,6 +26,7 @@ final class PreviewAudioPlayer {
     private var isUserPlaying: Bool = false
     private var playGeneration: UInt64 = 0
     private var isSysVideoSeeking: Bool = false
+    private var lastAppliedMix: (micVol: Float, sysVol: Float, sysMuted: Bool)?
 
     /// 计算轨道在给定源时间 `sourceUs` 下应处的媒体偏移微秒；若早于起录偏移或已播完则返回 `nil`。
     static func mediaTimeUs(forSourceUs sourceUs: Int64, offsetUs: Int64, durationUs: Int64) -> Int64? {
@@ -73,6 +74,7 @@ final class PreviewAudioPlayer {
                     sysOffsetUs = sysTrack.startOffsetUs
                 }
             }
+            lastAppliedMix = nil
         } else {
             micOffsetUs = micTrack?.startOffsetUs ?? 0
             sysOffsetUs = sysTrack?.startOffsetUs ?? 0
@@ -86,16 +88,25 @@ final class PreviewAudioPlayer {
     func updateMix(style: Style, globalMuted: Bool) {
         let micVol: Float = (globalMuted || style.micMuted) ? 0 : Float(min(max(0, style.micVolume), 1.5))
         let sysVol: Float = (globalMuted || style.systemAudioMuted) ? 0 : Float(min(max(0, style.systemAudioVolume), 1.5))
+        let sysMuted = (globalMuted || style.systemAudioMuted)
+        if let last = lastAppliedMix,
+           last.micVol == micVol,
+           last.sysVol == sysVol,
+           last.sysMuted == sysMuted {
+            return
+        }
         micPlayer?.volume = micVol
         sysPlayer?.volume = sysVol
-        sysVideoPlayer?.isMuted = (globalMuted || style.systemAudioMuted)
+        sysVideoPlayer?.isMuted = sysMuted
         sysVideoPlayer?.volume = min(1.0, sysVol)
+        lastAppliedMix = (micVol: micVol, sysVol: sysVol, sysMuted: sysMuted)
     }
 
     func unload() {
         isUserPlaying = false
         playGeneration &+= 1
         isSysVideoSeeking = false
+        lastAppliedMix = nil
 
         micPlayer?.stop()
         micPlayer = nil

@@ -52,6 +52,63 @@ public enum RMSEnvelope {
         var frames: [RMSFrame] = []
         frames.reserveCapacity(totalFrames / hopFrames + 1)
 
+        if windowFrames >= hopFrames && windowFrames % hopFrames == 0 {
+            let chunkCount = (totalFrames + hopFrames - 1) / hopFrames
+            let chunksPerWindow = windowFrames / hopFrames
+            var chunkSumSq = [Double](repeating: 0, count: chunkCount)
+            var chunkSampleCount = [Int](repeating: 0, count: chunkCount)
+            let invFullScale = 1.0 / fullScale
+            let channels = wave.channels
+            let sampleLimit = wave.samples.count
+
+            for chunkIndex in 0..<chunkCount {
+                let cStart = chunkIndex * hopFrames
+                let cEnd = min(totalFrames, cStart + hopFrames)
+                var sumSq = 0.0
+                var count = 0
+                for frame in cStart..<cEnd {
+                    let base = frame * channels
+                    for ch in 0..<channels {
+                        let idx = base + ch
+                        guard idx < sampleLimit else { continue }
+                        let normalized = Double(wave.samples[idx]) * invFullScale
+                        sumSq += normalized * normalized
+                        count += 1
+                    }
+                }
+                chunkSumSq[chunkIndex] = sumSq
+                chunkSampleCount[chunkIndex] = count
+            }
+
+            var startChunk = 0
+            while startChunk < chunkCount {
+                let endChunk = min(chunkCount, startChunk + chunksPerWindow)
+                let startFrame = startChunk * hopFrames
+                let endFrame = min(totalFrames, startFrame + windowFrames)
+                var sumSq = 0.0
+                var count = 0
+                for c in startChunk..<endChunk {
+                    sumSq += chunkSumSq[c]
+                    count += chunkSampleCount[c]
+                }
+                let dbfs: Double
+                if count > 0 {
+                    let rms = sqrt(sumSq / Double(count))
+                    dbfs = rms > 0 ? max(silenceFloorDbfs, 20.0 * log10(rms)) : silenceFloorDbfs
+                } else {
+                    dbfs = silenceFloorDbfs
+                }
+                frames.append(RMSFrame(
+                    startUs: wave.us(forFrameIndex: startFrame),
+                    endUs: wave.us(forFrameIndex: endFrame),
+                    dbfs: dbfs
+                ))
+                if endFrame == totalFrames { break }
+                startChunk += 1
+            }
+            return frames
+        }
+
         var startFrame = 0
         while startFrame < totalFrames {
             let endFrame = min(totalFrames, startFrame + windowFrames)
@@ -78,13 +135,15 @@ public enum RMSEnvelope {
         var sumSquares: Double = 0
         var count = 0
         let channels = wave.channels
+        let sampleLimit = wave.samples.count
+        let invFullScale = 1.0 / fullScale
 
         for frame in lower..<upper {
             let base = frame * channels
             for ch in 0..<channels {
                 let index = base + ch
-                guard index < wave.samples.count else { continue }
-                let normalized = Double(wave.samples[index]) / fullScale
+                guard index < sampleLimit else { continue }
+                let normalized = Double(wave.samples[index]) * invFullScale
                 sumSquares += normalized * normalized
                 count += 1
             }

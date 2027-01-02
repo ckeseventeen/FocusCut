@@ -153,21 +153,39 @@ public enum TimelineSegmentBuilder {
         in segments: [Segment],
         sourceDurationUs: Int64
     ) -> PlaybackStepResult {
-        let keepSegments = segments.filter { $0.status == .keep && $0.range.isOrdered }
-        guard let firstKeep = keepSegments.first, let lastKeep = keepSegments.last else {
+        guard let firstKeep = segments.first(where: { $0.status == .keep && $0.range.isOrdered }),
+              let lastKeep = segments.last(where: { $0.status == .keep && $0.range.isOrdered }) else {
             return .noKeepSegments
         }
         let nextUs = currentUs + max(0, deltaUs)
         if nextUs >= lastKeep.sourceEndUs || nextUs >= sourceDurationUs {
             return .reachedEnd(restartUs: firstKeep.sourceStartUs)
         }
-        if let cutIdx = segments.firstIndex(where: {
-            $0.status == .cut && $0.range.isOrdered && $0.sourceEndUs > currentUs && $0.sourceStartUs <= nextUs
-        }) {
-            if let nextKeep = segments.dropFirst(cutIdx + 1).first(where: { $0.status == .keep && $0.range.isOrdered }) {
-                return .advance(nextKeep.sourceStartUs)
+        var scanIdx = 0
+        if let covering = segmentIndex(atSourceUs: currentUs, in: segments) {
+            scanIdx = covering
+        } else if currentUs > 0 {
+            var low = 0
+            var high = segments.count
+            while low < high {
+                let mid = low + (high - low) / 2
+                if segments[mid].sourceEndUs <= currentUs {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
             }
-            return .reachedEnd(restartUs: firstKeep.sourceStartUs)
+            scanIdx = low
+        }
+        for cutIdx in scanIdx..<segments.count {
+            let seg = segments[cutIdx]
+            if seg.sourceStartUs > nextUs { break }
+            if seg.status == .cut && seg.range.isOrdered && seg.sourceEndUs > currentUs && seg.sourceStartUs <= nextUs {
+                if let nextKeep = segments.dropFirst(cutIdx + 1).first(where: { $0.status == .keep && $0.range.isOrdered }) {
+                    return .advance(nextKeep.sourceStartUs)
+                }
+                return .reachedEnd(restartUs: firstKeep.sourceStartUs)
+            }
         }
         return .advance(nextUs)
     }

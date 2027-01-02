@@ -9,7 +9,7 @@ import FocusCutCore
 /// Vision 人像分割与多形状/镜像画中画处理（circle / rounded_rect / rectangle + 水平镜像）。
 public enum PortraitSegmenter {
 
-    public enum Quality: Sendable {
+    public enum Quality: Sendable, Equatable, Hashable {
         case preview
         case exportAccurate
     }
@@ -41,13 +41,26 @@ public enum PortraitSegmenter {
         beautyEnabled: Bool = false,
         quality: Quality,
         targetSize: CGSize,
-        context: CIContext
+        context: CIContext,
+        cache: PortraitRenderCache? = nil
     ) -> CGImage? {
         guard mode != "off", targetSize.width > 4, targetSize.height > 4 else { return nil }
         let targetPx = CGSize(
             width: CGFloat(max(4, Int(targetSize.width.rounded()))),
             height: CGFloat(max(4, Int(targetSize.height.rounded())))
         )
+        if let cached = cache?.cachedPortrait(
+            for: cameraImage,
+            isFullFrame: false,
+            mode: mode,
+            shape: shape,
+            mirrored: mirrored,
+            beautyEnabled: beautyEnabled,
+            quality: quality,
+            targetSize: targetPx
+        ) {
+            return cached
+        }
         guard let flatImage = composePortrait(
             cameraImage: cameraImage,
             blurBackground: mode == "blur_background",
@@ -55,11 +68,23 @@ public enum PortraitSegmenter {
             beautyEnabled: beautyEnabled,
             quality: quality,
             targetPx: targetPx,
-            context: context
-        ) else {
+            context: context,
+            cache: cache
+        ), let result = clipWithBorder(image: flatImage, size: targetPx, shape: shape) else {
             return nil
         }
-        return clipWithBorder(image: flatImage, size: targetPx, shape: shape)
+        cache?.storePortrait(
+            result,
+            for: cameraImage,
+            isFullFrame: false,
+            mode: mode,
+            shape: shape,
+            mirrored: mirrored,
+            beautyEnabled: beautyEnabled,
+            quality: quality,
+            targetSize: targetPx
+        )
+        return result
     }
 
     /// 人像单轨口播全画幅渲染：无画中画白边，按目标比例居中铺满（兼容 16:9 与 3:4 竖版），支持背景虚化、自然磨皮与镜像。
@@ -70,22 +95,50 @@ public enum PortraitSegmenter {
         beautyEnabled: Bool = false,
         quality: Quality,
         targetSize: CGSize,
-        context: CIContext
+        context: CIContext,
+        cache: PortraitRenderCache? = nil
     ) -> CGImage? {
         guard targetSize.width > 4, targetSize.height > 4 else { return nil }
         let targetPx = CGSize(
             width: CGFloat(max(4, Int(targetSize.width.rounded()))),
             height: CGFloat(max(4, Int(targetSize.height.rounded())))
         )
-        return composePortrait(
+        if let cached = cache?.cachedPortrait(
+            for: cameraImage,
+            isFullFrame: true,
+            mode: mode,
+            shape: "full_frame",
+            mirrored: mirrored,
+            beautyEnabled: beautyEnabled,
+            quality: quality,
+            targetSize: targetPx
+        ) {
+            return cached
+        }
+        guard let result = composePortrait(
             cameraImage: cameraImage,
             blurBackground: mode == "blur_background",
             mirrored: mirrored,
             beautyEnabled: beautyEnabled,
             quality: quality,
             targetPx: targetPx,
-            context: context
+            context: context,
+            cache: cache
+        ) else {
+            return nil
+        }
+        cache?.storePortrait(
+            result,
+            for: cameraImage,
+            isFullFrame: true,
+            mode: mode,
+            shape: "full_frame",
+            mirrored: mirrored,
+            beautyEnabled: beautyEnabled,
+            quality: quality,
+            targetSize: targetPx
         )
+        return result
     }
 
     private static func composePortrait(
@@ -95,7 +148,8 @@ public enum PortraitSegmenter {
         beautyEnabled: Bool,
         quality: Quality,
         targetPx: CGSize,
-        context: CIContext
+        context: CIContext,
+        cache: PortraitRenderCache?
     ) -> CGImage? {
         let sourceCI = CIImage(cgImage: cameraImage)
         var prepared = aspectFillCrop(sourceCI, targetSize: targetPx)
@@ -110,7 +164,7 @@ public enum PortraitSegmenter {
 
         let composited: CIImage
         if blurBackground,
-           let maskCI = generatePersonMask(from: prepared, quality: quality, targetExtent: prepared.extent) {
+           let maskCI = generatePersonMask(from: prepared, quality: quality, targetExtent: prepared.extent, cache: cache) {
             let blurRadius = max(12.0, min(targetPx.width, targetPx.height) * 0.06)
             let blurred = prepared
                 .clampedToExtent()
@@ -166,11 +220,18 @@ public enum PortraitSegmenter {
     private static func generatePersonMask(
         from image: CIImage,
         quality: Quality,
-        targetExtent: CGRect
+        targetExtent: CGRect,
+        cache: PortraitRenderCache?
     ) -> CIImage? {
-        let request = VNGeneratePersonSegmentationRequest()
-        request.qualityLevel = (quality == .exportAccurate) ? .accurate : .balanced
-        request.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        let request: VNGeneratePersonSegmentationRequest
+        if let cache {
+            request = cache.segmentationRequest(for: quality)
+        } else {
+            let created = VNGeneratePersonSegmentationRequest()
+            created.qualityLevel = (quality == .exportAccurate) ? .accurate : .balanced
+            created.outputPixelFormat = kCVPixelFormatType_OneComponent8
+            request = created
+        }
 
         let handler = VNImageRequestHandler(ciImage: image, options: [:])
         do {
