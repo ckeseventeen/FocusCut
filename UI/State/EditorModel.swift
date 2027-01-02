@@ -54,11 +54,11 @@ final class EditorModel {
     private(set) var smoothedCursorSamples: [CursorSample]
     private(set) var cursorIndex: CursorSmoother.CursorEventIndex
     private(set) var previewFrameImage: CGImage?
-    private(set) var transcriptSegmentBuckets: [SegmentWordBucket] = []
-    private(set) var orphanedWordIndices: [Int] = []
-    private(set) var sortedZooms: [Zoom] = []
-    private(set) var activeSegmentID: String?
-    private(set) var activeWordIndex: Int?
+    var transcriptSegmentBuckets: [SegmentWordBucket] = []
+    var orphanedWordIndices: [Int] = []
+    var sortedZooms: [Zoom] = []
+    var activeSegmentID: String?
+    var activeWordIndex: Int?
     var pipelineMessage: String?
     var isPendingLLMConsent: Bool = false
     var isAudioMuted: Bool = false
