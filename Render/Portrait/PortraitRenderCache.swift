@@ -25,7 +25,7 @@ public final class PortraitRenderCache {
         let height: Int
     }
 
-    private struct ShadowKey: Equatable {
+    private struct ShadowKey: Hashable {
         let shape: String
         let width: Int
         let height: Int
