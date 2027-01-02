@@ -17,10 +17,12 @@ extension AppRuntimeBridge {
             return
         }
 
+        let decoder = JSONDecoder()
         var summaries: [ProjectSummary] = []
         for url in urls where url.pathExtension == "focuscut" {
             let pkg = ProjectPackage(root: url)
-            guard let project = try? pkg.loadProject() else { continue }
+            guard let data = try? Data(contentsOf: pkg.projectJSON),
+                  let project = try? decoder.decode(Project.self, from: data) else { continue }
             summaries.append(ProjectSummary(
                 id: url.path,
                 name: url.deletingPathExtension().lastPathComponent,
@@ -33,6 +35,80 @@ extension AppRuntimeBridge {
         }
         summaries.sort { $0.createdAt > $1.createdAt }
         projectListModel.replaceAll(summaries)
+    }
+
+    nonisolated static func loadProjectPayload(package pkg: ProjectPackage) throws -> ProjectOpenResult {
+        let decoder = JSONDecoder()
+        let project = try decoder.decode(Project.self, from: Data(contentsOf: pkg.projectJSON))
+        if project.state != .ready {
+            return .needsRecovery
+        }
+        guard project.sourceDurationUs > 0 else {
+            return .zeroDuration
+        }
+
+        let timeline: Timeline
+        if FileManager.default.fileExists(atPath: pkg.timelineJSON.path) {
+            let data = try pkg.loadTimelineData()
+            let decoded = try decoder.decode(Timeline.self, from: data)
+            if EDLValidator.validate(timeline: decoded, sourceDurationUs: project.sourceDurationUs).isValid {
+                timeline = decoded
+            } else {
+                timeline = fallbackTimeline(for: project)
+            }
+        } else {
+            timeline = fallbackTimeline(for: project)
+        }
+
+        let transcript: Transcript
+        if FileManager.default.fileExists(atPath: pkg.transcriptJSON.path) {
+            transcript = try decoder.decode(Transcript.self, from: Data(contentsOf: pkg.transcriptJSON))
+        } else {
+            transcript = Transcript(language: "zh", model: "none", words: [])
+        }
+
+        let events: [MouseEvent] = FileManager.default.fileExists(atPath: pkg.mouseEventsJSONL.path)
+            ? (try pkg.loadMouseEvents()) : []
+        let cursorIndex = CursorSmoother.buildIndex(from: events)
+        let hasChecksums = FileManager.default.fileExists(atPath: MediaIntegrity.manifestURL(in: pkg).path)
+
+        return .loaded(LoadedProjectPayload(
+            project: project,
+            timeline: timeline,
+            transcript: transcript,
+            mouseEvents: events,
+            cursorIndex: cursorIndex,
+            hasChecksumsManifest: hasChecksums
+        ))
+    }
+
+    nonisolated static func fallbackTimeline(for project: Project) -> Timeline {
+        let hasIOSOnly = project.tracks.contains { $0.type == .iosScreen }
+            && !project.tracks.contains { $0.type == .macScreen }
+        let seg = Segment(
+            id: "seg_0001",
+            sourceStartUs: 0,
+            sourceEndUs: project.sourceDurationUs,
+            status: .keep,
+            layout: hasIOSOnly ? .iosShowcase : .macWithPip,
+            audioFadeUs: AppConstants.audioCrossfadeUs
+        )
+        return Timeline(segments: [seg], zooms: [])
+    }
+
+    struct LoadedProjectPayload: Sendable {
+        let project: Project
+        let timeline: Timeline
+        let transcript: Transcript
+        let mouseEvents: [MouseEvent]
+        let cursorIndex: CursorSmoother.CursorEventIndex
+        let hasChecksumsManifest: Bool
+    }
+
+    enum ProjectOpenResult: Sendable {
+        case needsRecovery
+        case zeroDuration
+        case loaded(LoadedProjectPayload)
     }
 
     func loadWaveformAsync(for package: ProjectPackage, project: Project, into model: EditorModel) {

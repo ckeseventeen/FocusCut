@@ -8,6 +8,9 @@ import Foundation
 /// - 默认临界阻尼（`dampingRatio = 1.0`）保证严格单调递增、无过冲（0% < 2%）。
 public enum SpringInterpolator {
 
+    private static let defaultCriticalEndVal: Double = 1.0
+        - (1.0 + AppConstants.springNaturalFrequency) * exp(-AppConstants.springNaturalFrequency)
+
     /// 计算进度 `progress`（`0...1`）对应的弹簧输出值。
     public static func evaluate(
         progress: Double,
@@ -38,7 +41,13 @@ public enum SpringInterpolator {
             }
         }
 
-        let endVal = raw(1.0)
+        let endVal: Double
+        if abs(zeta - AppConstants.springDampingRatio) < 1e-9
+            && abs(omega - AppConstants.springNaturalFrequency) < 1e-9 {
+            endVal = defaultCriticalEndVal
+        } else {
+            endVal = raw(1.0)
+        }
         guard abs(endVal) > 1e-9 else { return progress }
         return raw(progress) / endVal
     }

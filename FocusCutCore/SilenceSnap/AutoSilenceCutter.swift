@@ -32,15 +32,27 @@ public enum AutoSilenceCutter {
         let halfBreath = max(0, breathUs / 2)
         var cutRanges: [TimeRange] = []
 
+        let sortedWords = words
+            .filter { $0.startUs < $0.endUs }
+            .sorted { $0.startUs < $1.startUs }
+        var wordStartIdx = 0
+
         for silence in silences.sorted(by: { $0.startUs < $1.startUs }) {
             let clampedStart = max(0, silence.startUs)
             let clampedEnd = min(sourceDurationUs, silence.endUs)
             guard clampedEnd - clampedStart >= minCutSilenceUs else { continue }
 
+            while wordStartIdx < sortedWords.count && sortedWords[wordStartIdx].endUs <= clampedStart {
+                wordStartIdx += 1
+            }
+
             // 以保留词 ASR 边界作为硬保护：把静音区间减去全部重叠保留词后拆分安全子段（D7）。
             var clearIntervals: [TimeRange] = [TimeRange(startUs: clampedStart, endUs: clampedEnd)]
-            for word in words {
-                guard word.endUs > clampedStart, word.startUs < clampedEnd else { continue }
+            var wordIdx = wordStartIdx
+            while wordIdx < sortedWords.count {
+                let word = sortedWords[wordIdx]
+                if word.startUs >= clampedEnd { break }
+                wordIdx += 1
                 var nextIntervals: [TimeRange] = []
                 for interval in clearIntervals {
                     if word.endUs <= interval.startUs || word.startUs >= interval.endUs {
@@ -63,15 +75,7 @@ public enum AutoSilenceCutter {
                 let cutStart = interval.startUs + halfBreath
                 let cutEnd = interval.endUs - halfBreath
                 if cutStart < cutEnd {
-                    let candidate = TimeRange(startUs: cutStart, endUs: cutEnd)
-                    if let last = cutRanges.last, last.endUs >= candidate.startUs {
-                        cutRanges[cutRanges.count - 1] = TimeRange(
-                            startUs: last.startUs,
-                            endUs: max(last.endUs, candidate.endUs)
-                        )
-                    } else {
-                        cutRanges.append(candidate)
-                    }
+                    cutRanges.append(TimeRange(startUs: cutStart, endUs: cutEnd))
                 }
             }
         }
@@ -93,15 +97,20 @@ public enum AutoSilenceCutter {
                 sourceDurationUs: sourceDurationUs,
                 defaultLayout: defaultLayout
             )
-            let keepRanges = segments.filter { $0.status == .keep }.map(\.range)
+            let keepRanges = segments.filter { $0.status == .keep && $0.range.isOrdered }.map(\.range)
+            guard !keepRanges.isEmpty else { return base }
             let preservedZooms = base.zooms.filter { zoom in
                 keepRanges.contains { $0.contains(zoom.range) }
             }
-            return Timeline(
+            let candidate = Timeline(
                 schemaVersion: AppConstants.schemaVersion,
                 segments: segments,
                 zooms: preservedZooms
             )
+            guard EDLValidator.validate(timeline: candidate, sourceDurationUs: sourceDurationUs).isValid else {
+                return base
+            }
+            return candidate
         }
 
         let mergedCuts = TimelineSegmentBuilder.mergeCutIntervals(newSilenceCuts)
@@ -111,6 +120,25 @@ public enum AutoSilenceCutter {
             sourceDurationUs: sourceDurationUs,
             defaultLayout: defaultLayout
         )
-        return Timeline(schemaVersion: AppConstants.schemaVersion, segments: segments, zooms: [])
+        let candidate = Timeline(schemaVersion: AppConstants.schemaVersion, segments: segments, zooms: [])
+        let hasKeep = segments.contains { $0.status == .keep && $0.range.isOrdered }
+        guard hasKeep, EDLValidator.validate(timeline: candidate, sourceDurationUs: sourceDurationUs).isValid else {
+            return Timeline(
+                schemaVersion: AppConstants.schemaVersion,
+                segments: [
+                    Segment(
+                        id: "seg_0001",
+                        sourceStartUs: 0,
+                        sourceEndUs: sourceDurationUs,
+                        status: .keep,
+                        reason: "完整片段",
+                        layout: defaultLayout,
+                        audioFadeUs: AppConstants.audioCrossfadeUs
+                    )
+                ],
+                zooms: []
+            )
+        }
+        return candidate
     }
 }

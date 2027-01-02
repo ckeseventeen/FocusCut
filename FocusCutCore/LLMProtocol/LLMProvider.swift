@@ -81,7 +81,7 @@ public struct RoughCutSuggestion: Codable, Equatable, Sendable {
 }
 
 /// LLM 与粗剪管线错误。
-public enum LLMError: Error, Equatable, Sendable, CustomStringConvertible {
+public enum LLMError: Error, LocalizedError, Equatable, Sendable, CustomStringConvertible {
     case missingAPIKey
     case callLimitExceeded(limit: Int)
     case networkFailed(String)
@@ -99,9 +99,14 @@ public enum LLMError: Error, Equatable, Sendable, CustomStringConvertible {
         case .invalidResponse(let reason):
             return "LLM 返回结构无法解析：\(reason)"
         case .edlValidationFailed(let errors):
-            return "生成的 EDL 未通过校验（共 \(errors.count) 处）"
+            let detail = errors.prefix(3).map(\.message).joined(separator: "；")
+            return detail.isEmpty
+                ? "生成的 EDL 未通过校验（共 \(errors.count) 处）"
+                : "生成的 EDL 未通过校验（共 \(errors.count) 处）：\(detail)"
         }
     }
+
+    public var errorDescription: String? { description }
 }
 
 /// 云端 / 本地大模型统一协议（D15）。

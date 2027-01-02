@@ -8,6 +8,7 @@ struct TranscriptWordFlow: View {
     let spaceID: String
     let model: EditorModel
     let wordIndices: [Int]
+    let activeWordIndex: Int?
     let searchQuery: String
     let onFocusTranscript: () -> Void
     let onBeginRename: (Int) -> Void
@@ -22,7 +23,7 @@ struct TranscriptWordFlow: View {
                     word: model.words[index],
                     isCut: model.isWordCut(index),
                     isSelected: model.isWordSelected(index),
-                    atPlayhead: model.isWordAtPlayhead(index),
+                    atPlayhead: activeWordIndex == index,
                     isSearchMatch: !searchQuery.isEmpty && model.words[index].text.localizedCaseInsensitiveContains(searchQuery),
                     onTap: {
                         onFocusTranscript()
@@ -85,6 +86,99 @@ struct TranscriptWordFlow: View {
             let d2 = hypot(rhs.value.midX - point.x, rhs.value.midY - point.y)
             return d1 < d2
         }?.key
+    }
+}
+
+struct TranscriptSegmentCardView: View {
+
+    @Environment(\.designTokens) private var tokens
+    @Environment(\.isOffscreenShot) private var isOffscreenShot
+    let segment: Segment
+    let wordIndices: [Int]
+    let model: EditorModel
+    let query: String
+    let onFocusTranscript: () -> Void
+    let onBeginRename: (Int) -> Void
+
+    var body: some View {
+        let isCut = segment.status == .cut
+        let isActive = model.activeSegmentID == segment.id
+        let activeWordIdx = isActive ? model.activeWordIndex : nil
+
+        VStack(alignment: .leading, spacing: tokens.spacing.xs) {
+            HStack(spacing: 6) {
+                Button(Timecode.string(us: segment.sourceStartUs)) {
+                    model.playheadUs = segment.sourceStartUs
+                }
+                .font(.caption.monospacedDigit())
+                .buttonStyle(.plain)
+                .foregroundStyle(isCut ? Color.secondary : Color.accentColor)
+
+                if let reason = segment.reason, !reason.isEmpty {
+                    Text(reason)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(isCut ? tokens.palette.textWeak : tokens.palette.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+
+                if isCut {
+                    Button("恢复", systemImage: "arrow.uturn.backward") {
+                        model.restore(segmentID: segment.id)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } else if let layout = segment.layout {
+                    Button(layout == .iosShowcase ? "iOS" : "Mac", systemImage: layout == .iosShowcase ? "iphone" : "macbook") {
+                        model.toggleLayout(segmentID: segment.id)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("切换该段画面布局")
+                }
+            }
+
+            if !wordIndices.isEmpty {
+                TranscriptWordFlow(
+                    spaceID: "seg-\(segment.id)",
+                    model: model,
+                    wordIndices: wordIndices,
+                    activeWordIndex: activeWordIdx,
+                    searchQuery: query,
+                    onFocusTranscript: onFocusTranscript,
+                    onBeginRename: onBeginRename
+                )
+            }
+        }
+        .modifier(SegmentGroupStyle(isCut: isCut, isActive: isActive, isOffscreenShot: isOffscreenShot))
+    }
+}
+
+struct TranscriptOrphanFlowCardView: View {
+
+    let wordIndices: [Int]
+    let model: EditorModel
+    let query: String
+    let onFocusTranscript: () -> Void
+    let onBeginRename: (Int) -> Void
+
+    var body: some View {
+        let activeWordIdx = model.activeSegmentID == nil ? model.activeWordIndex : nil
+        GroupBox {
+            TranscriptWordFlow(
+                spaceID: "orphan-flow",
+                model: model,
+                wordIndices: wordIndices,
+                activeWordIndex: activeWordIdx,
+                searchQuery: query,
+                onFocusTranscript: onFocusTranscript,
+                onBeginRename: onBeginRename
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

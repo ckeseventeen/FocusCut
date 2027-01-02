@@ -9,8 +9,36 @@ import FocusCutCore
 public final class FrameBackdropCache {
     private var cachedKey: String?
     private var cachedBackdrop: CGImage?
+    private var cachedSubtitleKey: String?
+    private var cachedSubtitleImage: CGImage?
+    private var cachedSubtitleRect: CGRect?
+
+    public private(set) var subtitleCacheHits: Int = 0
 
     public init() {}
+
+    public func reset() {
+        cachedKey = nil
+        cachedBackdrop = nil
+        cachedSubtitleKey = nil
+        cachedSubtitleImage = nil
+        cachedSubtitleRect = nil
+        subtitleCacheHits = 0
+    }
+
+    func cachedSubtitle(for key: String) -> (image: CGImage, rect: CGRect)? {
+        guard cachedSubtitleKey == key, let image = cachedSubtitleImage, let rect = cachedSubtitleRect else {
+            return nil
+        }
+        subtitleCacheHits += 1
+        return (image, rect)
+    }
+
+    func storeSubtitle(_ image: CGImage, key: String, rect: CGRect) {
+        cachedSubtitleKey = key
+        cachedSubtitleImage = image
+        cachedSubtitleRect = rect
+    }
 
     func backdrop(
         size: CGSize,

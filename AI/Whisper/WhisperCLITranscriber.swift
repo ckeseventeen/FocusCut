@@ -111,11 +111,14 @@ public struct WhisperCLITranscriber: AudioTranscriber {
         let maxDurationUs = project.sourceDurationUs > 0
             ? project.sourceDurationUs
             : (startOffsetUs + wave.durationUs)
-        let silences = OnDeviceSpeechTranscriber.shiftAndClamp(
-            SilenceDetector.detect(in: wave),
-            offsetUs: startOffsetUs,
-            maxDurationUs: maxDurationUs
-        )
+        let silencesTask = Task.detached(priority: .utility) {
+            OnDeviceSpeechTranscriber.shiftAndClamp(
+                SilenceDetector.detect(in: wave),
+                offsetUs: startOffsetUs,
+                maxDurationUs: maxDurationUs
+            )
+        }
+        defer { silencesTask.cancel() }
         onProgress?(0, wave.durationUs)
 
         try FileManager.default.createDirectory(at: package.derivedDirectory, withIntermediateDirectories: true)
@@ -189,6 +192,7 @@ public struct WhisperCLITranscriber: AudioTranscriber {
             }
         }
 
+        let silences = await silencesTask.value
         onProgress?(wave.durationUs, wave.durationUs)
         return Transcript(
             schemaVersion: AppConstants.schemaVersion,

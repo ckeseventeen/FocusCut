@@ -27,23 +27,7 @@ public enum GIFExporter {
         }
 
         try ExportService.validateOutputURL(outputURL, package: package)
-        let redactions = try package.loadRedactions()
-        let callouts = try package.loadCallouts()
-        let needsTranscript = project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled
-        let loadedTranscript: Transcript? = (needsTranscript && FileManager.default.fileExists(atPath: package.transcriptJSON.path))
-            ? try package.loadTranscript()
-            : nil
-        let subtitleCues: [SubtitleCue] = project.style.subtitlesBurnEnabled
-            ? (loadedTranscript.map { SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues } ?? [])
-            : []
-        let chapters: [VideoChapter] = project.style.chapterBarEnabled
-            ? ChapterGenerator.generate(
-                timeline: timeline,
-                transcript: loadedTranscript,
-                script: try package.loadScript(),
-                telemetry: try package.loadPrompterTelemetry()
-            )
-            : []
+        let overlays = try ExportOverlayData.load(package: package, project: project, timeline: timeline)
         try FileManager.default.createDirectory(
             at: outputURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -61,12 +45,24 @@ public enum GIFExporter {
             sum + max(1, clock.frameCount(durationUs: seg.range.durationUs))
         }
 
-        let screenCursor = try await makeCursor(for: .macScreen, package: package, project: project)
-        let iosCursor = try await makeCursor(for: .iosScreen, package: package, project: project)
-        let cameraCursor = try await makeCursor(for: .camera, package: package, project: project)
-        let staticScreen = MediaTrackImageLoader.loadStaticTrackImage(for: .macScreen, package: package, project: project)
-        let staticIOS = MediaTrackImageLoader.loadStaticTrackImage(for: .iosScreen, package: package, project: project)
-        let staticCamera = MediaTrackImageLoader.loadStaticTrackImage(for: .camera, package: package, project: project)
+        let hasScreenTrack = project.tracks.contains { $0.type == .macScreen || $0.type == .iosScreen }
+        let hasCameraTrack = project.tracks.contains { $0.type == .camera }
+        let isCameraOnly = !hasScreenTrack && hasCameraTrack
+        let hasIOSTrack = project.tracks.contains { $0.type == .iosScreen }
+        let needsMacCursor = !isCameraOnly && keepSegments.contains { seg in
+            (seg.layout ?? .macWithPip) == .macWithPip || !hasIOSTrack
+        }
+        let needsIOSCursor = !isCameraOnly && keepSegments.contains { ($0.layout ?? .macWithPip) == .iosShowcase }
+        let needsCameraCursor = isCameraOnly || (
+            project.style.portraitMode != "off" && keepSegments.contains { ($0.layout ?? .macWithPip) == .macWithPip }
+        )
+
+        let screenCursor = try await makeCursor(for: .macScreen, package: package, project: project, createReader: needsMacCursor)
+        let iosCursor = try await makeCursor(for: .iosScreen, package: package, project: project, createReader: needsIOSCursor)
+        let cameraCursor = try await makeCursor(for: .camera, package: package, project: project, createReader: needsCameraCursor)
+        let staticScreen = needsMacCursor ? MediaTrackImageLoader.loadStaticTrackImage(for: .macScreen, package: package, project: project) : nil
+        let staticIOS = needsIOSCursor ? MediaTrackImageLoader.loadStaticTrackImage(for: .iosScreen, package: package, project: project) : nil
+        let staticCamera = needsCameraCursor ? MediaTrackImageLoader.loadStaticTrackImage(for: .camera, package: package, project: project) : nil
         let customWallpaper = MediaTrackImageLoader.loadCustomWallpaper(for: project.style, in: package)
 
         guard let destination = CGImageDestinationCreateWithURL(
@@ -92,7 +88,8 @@ public enum GIFExporter {
 
         let ciContext = CIContext(options: [.useSoftwareRenderer: false])
         let backdropCache = FrameBackdropCache()
-        let smoothedCursor = CursorSmoother.smoothedSamples(from: events)
+        let portraitCache = PortraitRenderCache()
+        let cursorIndex = CursorSmoother.buildIndex(from: events)
 
         var frameCount = 0
         var timelineUs: Int64 = 0
@@ -111,9 +108,9 @@ public enum GIFExporter {
                     let screenCG = try screenCursor?.image(atSourceUs: sourceUs, context: ciContext) ?? staticScreen
                     let iosCG = try iosCursor?.image(atSourceUs: sourceUs, context: ciContext) ?? staticIOS
                     let cameraCG = try cameraCursor?.image(atSourceUs: sourceUs, context: ciContext) ?? staticCamera
-                    let activeSubtitle = subtitleCues.isEmpty
+                    let activeSubtitle = overlays.subtitleCues.isEmpty
                         ? nil
-                        : SubtitleGenerator.activeCue(atSourceUs: sourceUs, cues: subtitleCues)?.text
+                        : SubtitleGenerator.activeCue(atSourceUs: sourceUs, cues: overlays.subtitleCues)?.text
 
                     if let rendered = FrameCanvasRenderer.renderFrame(
                         sourceUs: sourceUs,
@@ -125,14 +122,16 @@ public enum GIFExporter {
                         cameraImage: cameraCG,
                         wallpaperImage: customWallpaper,
                         events: events,
-                        smoothedCursorSamples: smoothedCursor,
+                        smoothedCursorSamples: cursorIndex.samples,
+                        cursorIndex: cursorIndex,
                         portraitQuality: .preview,
                         context: ciContext,
                         backdropCache: backdropCache,
-                        redactions: redactions,
-                        callouts: callouts,
+                        portraitCache: portraitCache,
+                        redactions: overlays.redactions,
+                        callouts: overlays.callouts,
                         subtitleText: activeSubtitle,
-                        chapters: chapters
+                        chapters: overlays.chapters
                     ) {
                         CGImageDestinationAddImage(destination, rendered, frameProperties as CFDictionary)
                         frameCount += 1
@@ -165,7 +164,8 @@ public enum GIFExporter {
     private static func makeCursor(
         for type: TrackType,
         package: ProjectPackage,
-        project: Project
+        project: Project,
+        createReader: Bool
     ) async throws -> SequentialVideoFrameCursor? {
         guard let track = project.tracks.first(where: { $0.type == type }),
               MediaTrackImageLoader.isVideoTrack(track) else {
@@ -175,6 +175,7 @@ public enum GIFExporter {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw VideoExportError.cannotCreateWriter("缺少声明的视频轨文件：\(track.file)")
         }
+        guard createReader else { return nil }
         return try await SequentialVideoFrameCursor.create(url: url, startOffsetUs: track.startOffsetUs)
     }
 }

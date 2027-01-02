@@ -7,8 +7,7 @@ extension EditorModel {
     func cursorState(atUs us: Int64) -> CursorState? {
         CursorSmoother.state(
             atUs: us,
-            events: mouseEvents,
-            precomputedSamples: smoothedCursorSamples,
+            index: cursorIndex,
             idleFadeEnabled: style.cursorIdleFadeEnabled
         )
     }
@@ -25,8 +24,8 @@ extension EditorModel {
         setTranscriptSilently(updated)
     }
 
-    func replaceTimelineFromDisk(_ updated: Timeline) {
-        recordExternalTimelineCommit(updated)
+    func replaceTimelineFromDisk(_ updated: Timeline, snapshotCreated: Bool = true) {
+        recordExternalTimelineCommit(updated, snapshotCreated: snapshotCreated)
         dismissValidationErrors()
         onPlayheadOrStyleChanged?()
     }

@@ -136,7 +136,7 @@ struct EditorView: View {
 
     private var playShortcut: some View {
         Button("") {
-            guard !isExportPresented else { return }
+            guard !isExportPresented, !isProposalReviewPresented else { return }
             isPlaying.toggle()
         }
         .keyboardShortcut(.space, modifiers: [])
@@ -155,7 +155,7 @@ struct EditorView: View {
 
         if model.playheadUs >= initialLast.sourceEndUs - 33_333 {
             model.playheadUs = initialFirst.sourceStartUs
-        } else if let seg = model.timeline.segments.first(where: { $0.range.contains(model.playheadUs) }),
+        } else if let seg = TimelineSegmentBuilder.segment(atSourceUs: model.playheadUs, in: model.timeline.segments),
                   seg.status == .cut {
             if let nextKeep = initialKeeps.first(where: { $0.sourceStartUs >= seg.sourceEndUs }) {
                 model.playheadUs = nextKeep.sourceStartUs
@@ -177,35 +177,25 @@ struct EditorView: View {
             let rawDeltaUs = elapsed.seconds * 1_000_000 + elapsed.attoseconds / 1_000_000_000_000
             let deltaUs = min(max(rawDeltaUs, 1_000), 200_000)
 
-            let keepSegments = model.timeline.segments.filter { $0.status == .keep && $0.range.isOrdered }
-            guard let firstKeep = keepSegments.first, let lastKeep = keepSegments.last else {
+            switch TimelineSegmentBuilder.nextPlayhead(
+                from: model.playheadUs,
+                deltaUs: deltaUs,
+                in: model.timeline.segments,
+                sourceDurationUs: model.project.sourceDurationUs
+            ) {
+            case .advance(let targetUs):
+                model.playheadUs = targetUs
+                model.onAudioSync?(model.playheadUs)
+            case .reachedEnd(let restartUs):
+                model.playheadUs = restartUs
                 isPlaying = false
                 model.onPlaybackChanged?(false, model.playheadUs)
-                break
-            }
-
-            let nextUs = model.playheadUs + deltaUs
-            if nextUs >= lastKeep.sourceEndUs || nextUs >= model.project.sourceDurationUs {
-                model.playheadUs = firstKeep.sourceStartUs
+                return
+            case .noKeepSegments:
                 isPlaying = false
                 model.onPlaybackChanged?(false, model.playheadUs)
-                break
+                return
             }
-
-            if let segIndex = model.timeline.segments.firstIndex(where: { $0.range.contains(nextUs) }),
-               model.timeline.segments[segIndex].status == .cut {
-                if let nextKeep = model.timeline.segments.dropFirst(segIndex + 1).first(where: { $0.status == .keep }) {
-                    model.playheadUs = nextKeep.sourceStartUs
-                } else {
-                    model.playheadUs = firstKeep.sourceStartUs
-                    isPlaying = false
-                    model.onPlaybackChanged?(false, model.playheadUs)
-                    break
-                }
-            } else {
-                model.playheadUs = nextUs
-            }
-            model.onAudioSync?(model.playheadUs)
         }
     }
 

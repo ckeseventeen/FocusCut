@@ -13,84 +13,44 @@ public enum FrameCanvasRenderer {
 
     /// 渲染给定源时间 `sourceUs` 处的合成帧 `CGImage`。
     public static func renderFrame(
-        sourceUs: Int64,
-        outputSize: CGSize,
-        project: Project,
-        timeline: Timeline,
-        screenImage: CGImage?,
-        iosImage: CGImage? = nil,
-        cameraImage: CGImage? = nil,
-        wallpaperImage: CGImage? = nil,
-        events: [MouseEvent] = [],
-        smoothedCursorSamples: [CursorSample]? = nil,
-        portraitQuality: PortraitSegmenter.Quality = .preview,
-        context: CIContext,
-        backdropCache: FrameBackdropCache? = nil,
-        redactions: [RedactionRegion] = [],
-        callouts: [CalloutAnnotation] = [],
-        subtitleText: String? = nil,
-        chapters: [VideoChapter] = [],
-        disableZoom: Bool = false
+        sourceUs: Int64, outputSize: CGSize, project: Project, timeline: Timeline,
+        screenImage: CGImage?, iosImage: CGImage? = nil, cameraImage: CGImage? = nil,
+        wallpaperImage: CGImage? = nil, events: [MouseEvent] = [],
+        smoothedCursorSamples: [CursorSample]? = nil, cursorIndex: CursorSmoother.CursorEventIndex? = nil,
+        portraitQuality: PortraitSegmenter.Quality = .preview, context: CIContext,
+        backdropCache: FrameBackdropCache? = nil, portraitCache: PortraitRenderCache? = nil,
+        redactions: [RedactionRegion] = [], callouts: [CalloutAnnotation] = [],
+        subtitleText: String? = nil, chapters: [VideoChapter] = [], disableZoom: Bool = false
     ) -> CGImage? {
         let width = max(2, Int(outputSize.width.rounded()))
         let height = max(2, Int(outputSize.height.rounded()))
         guard let cg = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return nil
-        }
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
 
         drawScene(
-            into: cg,
-            sourceUs: sourceUs,
-            outputSize: CGSize(width: width, height: height),
-            project: project,
-            timeline: timeline,
-            screenImage: screenImage,
-            iosImage: iosImage,
-            cameraImage: cameraImage,
-            wallpaperImage: wallpaperImage,
-            events: events,
-            smoothedCursorSamples: smoothedCursorSamples,
-            portraitQuality: portraitQuality,
-            context: context,
-            backdropCache: backdropCache,
-            redactions: redactions,
-            callouts: callouts,
-            subtitleText: subtitleText,
-            chapters: chapters,
-            disableZoom: disableZoom
+            into: cg, sourceUs: sourceUs, outputSize: CGSize(width: width, height: height),
+            project: project, timeline: timeline, screenImage: screenImage,
+            iosImage: iosImage, cameraImage: cameraImage, wallpaperImage: wallpaperImage,
+            events: events, smoothedCursorSamples: smoothedCursorSamples, cursorIndex: cursorIndex,
+            portraitQuality: portraitQuality, context: context, backdropCache: backdropCache,
+            portraitCache: portraitCache, redactions: redactions, callouts: callouts,
+            subtitleText: subtitleText, chapters: chapters, disableZoom: disableZoom
         )
         return cg.makeImage()
     }
 
     /// 零中间拷贝直接将合成帧绘制到 BGRA `CVPixelBuffer`（用于 VideoToolbox 高速导出）。
     public static func render(
-        into pixelBuffer: CVPixelBuffer,
-        sourceUs: Int64,
-        outputSize: CGSize,
-        project: Project,
-        timeline: Timeline,
-        screenImage: CGImage?,
-        iosImage: CGImage? = nil,
-        cameraImage: CGImage? = nil,
-        wallpaperImage: CGImage? = nil,
-        events: [MouseEvent] = [],
-        smoothedCursorSamples: [CursorSample]? = nil,
-        portraitQuality: PortraitSegmenter.Quality = .exportAccurate,
-        context: CIContext,
-        backdropCache: FrameBackdropCache? = nil,
-        redactions: [RedactionRegion] = [],
-        callouts: [CalloutAnnotation] = [],
-        subtitleText: String? = nil,
-        chapters: [VideoChapter] = [],
-        disableZoom: Bool = false
+        into pixelBuffer: CVPixelBuffer, sourceUs: Int64, outputSize: CGSize, project: Project,
+        timeline: Timeline, screenImage: CGImage?, iosImage: CGImage? = nil, cameraImage: CGImage? = nil,
+        wallpaperImage: CGImage? = nil, events: [MouseEvent] = [],
+        smoothedCursorSamples: [CursorSample]? = nil, cursorIndex: CursorSmoother.CursorEventIndex? = nil,
+        portraitQuality: PortraitSegmenter.Quality = .exportAccurate, context: CIContext,
+        backdropCache: FrameBackdropCache? = nil, portraitCache: PortraitRenderCache? = nil,
+        redactions: [RedactionRegion] = [], callouts: [CalloutAnnotation] = [],
+        subtitleText: String? = nil, chapters: [VideoChapter] = [], disableZoom: Bool = false
     ) -> Bool {
         CVPixelBufferLockBaseAddress(pixelBuffer, [])
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
@@ -102,59 +62,30 @@ public enum FrameCanvasRenderer {
         let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
 
         guard let cg = CGContext(
-            data: baseAddress,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: bitmapInfo
+            data: baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo
         ) else { return false }
 
         drawScene(
-            into: cg,
-            sourceUs: sourceUs,
-            outputSize: CGSize(width: width, height: height),
-            project: project,
-            timeline: timeline,
-            screenImage: screenImage,
-            iosImage: iosImage,
-            cameraImage: cameraImage,
-            wallpaperImage: wallpaperImage,
-            events: events,
-            smoothedCursorSamples: smoothedCursorSamples,
-            portraitQuality: portraitQuality,
-            context: context,
-            backdropCache: backdropCache,
-            redactions: redactions,
-            callouts: callouts,
-            subtitleText: subtitleText,
-            chapters: chapters,
-            disableZoom: disableZoom
+            into: cg, sourceUs: sourceUs, outputSize: CGSize(width: width, height: height),
+            project: project, timeline: timeline, screenImage: screenImage,
+            iosImage: iosImage, cameraImage: cameraImage, wallpaperImage: wallpaperImage,
+            events: events, smoothedCursorSamples: smoothedCursorSamples, cursorIndex: cursorIndex,
+            portraitQuality: portraitQuality, context: context, backdropCache: backdropCache,
+            portraitCache: portraitCache, redactions: redactions, callouts: callouts,
+            subtitleText: subtitleText, chapters: chapters, disableZoom: disableZoom
         )
         return true
     }
 
     private static func drawScene(
-        into cg: CGContext,
-        sourceUs: Int64,
-        outputSize: CGSize,
-        project: Project,
-        timeline: Timeline,
-        screenImage: CGImage?,
-        iosImage: CGImage?,
-        cameraImage: CGImage?,
-        wallpaperImage: CGImage?,
-        events: [MouseEvent],
-        smoothedCursorSamples: [CursorSample]?,
-        portraitQuality: PortraitSegmenter.Quality,
-        context: CIContext,
-        backdropCache: FrameBackdropCache?,
-        redactions: [RedactionRegion],
-        callouts: [CalloutAnnotation],
-        subtitleText: String?,
-        chapters: [VideoChapter],
-        disableZoom: Bool
+        into cg: CGContext, sourceUs: Int64, outputSize: CGSize, project: Project, timeline: Timeline,
+        screenImage: CGImage?, iosImage: CGImage?, cameraImage: CGImage?, wallpaperImage: CGImage?,
+        events: [MouseEvent], smoothedCursorSamples: [CursorSample]?,
+        cursorIndex: CursorSmoother.CursorEventIndex?, portraitQuality: PortraitSegmenter.Quality,
+        context: CIContext, backdropCache: FrameBackdropCache?, portraitCache: PortraitRenderCache?,
+        redactions: [RedactionRegion], callouts: [CalloutAnnotation], subtitleText: String?,
+        chapters: [VideoChapter], disableZoom: Bool
     ) {
         cg.translateBy(x: 0, y: outputSize.height)
         cg.scaleBy(x: 1, y: -1)
@@ -247,7 +178,8 @@ public enum FrameCanvasRenderer {
                 beautyEnabled: project.style.portraitBeautyEnabled,
                 quality: portraitQuality,
                 targetSize: zoomedRect.size,
-                context: context
+                context: context,
+                cache: portraitCache
                ) {
                 FrameCanvasPrimitives.drawCGImageFlipped(portraitCG, in: zoomedRect, cg: cg)
             } else {
@@ -283,7 +215,9 @@ public enum FrameCanvasRenderer {
             )
         }
 
-        let cursorState = CursorSmoother.state(
+        let cursorState = cursorIndex.map {
+            CursorSmoother.state(atUs: sourceUs, index: $0, idleFadeEnabled: project.style.cursorIdleFadeEnabled)
+        } ?? CursorSmoother.state(
             atUs: sourceUs,
             events: events,
             precomputedSamples: smoothedCursorSamples,
@@ -338,12 +272,25 @@ public enum FrameCanvasRenderer {
                     margin: margin,
                     outputSize: outputSize
                 )
-                cg.saveGState()
-                cg.setShadow(
-                    offset: CGSize(width: 0, height: -outputSize.height * 0.01),
-                    blur: outputSize.height * 0.028,
-                    color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.42)
+                let shadowOffsetY = outputSize.height * 0.01
+                let shadowBlur = outputSize.height * 0.028
+                let shadowSprite = portraitCache?.shadowSprite(
+                    shape: project.style.portraitShape,
+                    size: pRect.size,
+                    offsetY: shadowOffsetY,
+                    blur: shadowBlur
                 )
+                cg.saveGState()
+                if let shadowSprite {
+                    let spriteRect = pRect.insetBy(dx: -shadowSprite.pad, dy: -shadowSprite.pad)
+                    FrameCanvasPrimitives.drawCGImageFlipped(shadowSprite.image, in: spriteRect, cg: cg)
+                } else {
+                    cg.setShadow(
+                        offset: CGSize(width: 0, height: -shadowOffsetY),
+                        blur: shadowBlur,
+                        color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.42)
+                    )
+                }
                 if let usableCameraImage,
                    let portraitCG = PortraitSegmenter.renderPortrait(
                     cameraImage: usableCameraImage,
@@ -353,7 +300,8 @@ public enum FrameCanvasRenderer {
                     beautyEnabled: project.style.portraitBeautyEnabled,
                     quality: portraitQuality,
                     targetSize: pRect.size,
-                    context: context
+                    context: context,
+                    cache: portraitCache
                    ) {
                     FrameCanvasPrimitives.drawCGImageFlipped(portraitCG, in: pRect, cg: cg)
                 } else {
@@ -372,6 +320,7 @@ public enum FrameCanvasRenderer {
                 text: subtitleText,
                 canvasSize: outputSize,
                 hasKeystrokePill: hasKeystroke,
+                backdropCache: backdropCache,
                 in: cg
             )
         }

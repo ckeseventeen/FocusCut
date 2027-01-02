@@ -35,13 +35,30 @@ final class EditorModel {
     let package: ProjectPackage?
     let snapshotStore: TimelineSnapshotStore?
 
-    var timeline: Timeline
-    private(set) var transcript: Transcript
+    var timeline: Timeline {
+        didSet {
+            if timeline.segments != oldValue.segments { rebuildTranscriptBuckets() }
+            if timeline.zooms != oldValue.zooms { rebuildSortedZooms() }
+            refreshPlayheadIndices()
+        }
+    }
+    private(set) var transcript: Transcript {
+        didSet {
+            rebuildTranscriptBuckets()
+            refreshPlayheadIndices()
+        }
+    }
     var style: Style
     private(set) var loadState: LoadState
     private(set) var mouseEvents: [MouseEvent]
     private(set) var smoothedCursorSamples: [CursorSample]
+    private(set) var cursorIndex: CursorSmoother.CursorEventIndex
     private(set) var previewFrameImage: CGImage?
+    var transcriptSegmentBuckets: [SegmentWordBucket] = []
+    var orphanedWordIndices: [Int] = []
+    var sortedZooms: [Zoom] = []
+    var activeSegmentID: String?
+    var activeWordIndex: Int?
     var pipelineMessage: String?
     var isPendingLLMConsent: Bool = false
     var isAudioMuted: Bool = false
@@ -68,6 +85,7 @@ final class EditorModel {
             let clamped = min(max(0, newValue), project.sourceDurationUs)
             if clamped != storedPlayheadUs {
                 storedPlayheadUs = clamped
+                refreshPlayheadIndices()
                 onPlayheadOrStyleChanged?()
             }
         }
@@ -76,7 +94,9 @@ final class EditorModel {
     private(set) var selectedWordRange: Range<Int>?
     var validationErrors: [EDLValidationError] = []
 
-    private var storedPlayheadUs: Int64 = 0
+    var storedPlayheadUs: Int64 = 0
+    @ObservationIgnored var wordSegmentIndices: [Int?] = []
+    @ObservationIgnored var areWordsSortedByStart: Bool = true
     private var selectionAnchor: Int?
     var undoJournal: [UndoRecord] = []
     var redoJournal: [UndoRecord] = []
@@ -87,7 +107,8 @@ final class EditorModel {
         transcript: Transcript,
         loadState: LoadState = .ready,
         package: ProjectPackage? = nil,
-        mouseEvents: [MouseEvent] = SampleSpec.mouseEvents
+        mouseEvents: [MouseEvent] = SampleSpec.mouseEvents,
+        precomputedCursorIndex: CursorSmoother.CursorEventIndex? = nil
     ) {
         self.project = project
         self.package = package
@@ -98,10 +119,13 @@ final class EditorModel {
         self.style = project.style
         self.loadState = loadState
         self.mouseEvents = mouseEvents
-        self.smoothedCursorSamples = CursorSmoother.smoothedSamples(from: mouseEvents)
+        let index = precomputedCursorIndex ?? CursorSmoother.buildIndex(from: mouseEvents)
+        self.smoothedCursorSamples = index.samples
+        self.cursorIndex = index
         if let store, let diskCount = try? store.listSnapshots().count, diskCount > 0 {
             self.undoJournal = Array(repeating: .timelineDisk, count: diskCount)
         }
+        rebuildAllDerivedCaches()
     }
 
     // MARK: - 派生状态
@@ -137,14 +161,12 @@ final class EditorModel {
     }
 
     var currentSegmentIndex: Int? {
-        timeline.segments.firstIndex { $0.range.contains(playheadUs) }
+        TimelineSegmentBuilder.segmentIndex(atSourceUs: playheadUs, in: timeline.segments)
     }
 
     func segmentIndex(containingWordAt index: Int) -> Int? {
-        guard words.indices.contains(index) else { return nil }
-        let word = words[index]
-        let midpoint = word.startUs + max(0, word.endUs - word.startUs) / 2
-        return timeline.segments.firstIndex { $0.range.contains(midpoint) }
+        guard wordSegmentIndices.indices.contains(index) else { return nil }
+        return wordSegmentIndices[index]
     }
 
     func isWordCut(_ index: Int) -> Bool {

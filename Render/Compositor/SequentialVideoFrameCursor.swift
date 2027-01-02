@@ -9,14 +9,27 @@ import FocusCutCore
 #endif
 
 /// 顺序读取本地视频轨像素帧，并应用 `preferredTransform` 与 `startOffsetUs` 补偿音画对齐。
+///
+/// 延迟将 `CMSampleBuffer` 转为 `CGImage`：跨越跳帧或剪除区间时仅推进样本队列，避免无谓的 CoreImage 渲染与拷贝。
 public final class SequentialVideoFrameCursor {
+    private struct RawSample {
+        let seq: UInt64
+        let ptsUs: Int64
+        let sampleBuffer: CMSampleBuffer
+    }
+
     private let reader: AVAssetReader
     private let output: AVAssetReaderTrackOutput
     private let startOffsetUs: Int64
     private let ciTransform: CGAffineTransform
-    private var currentFrame: (ptsUs: Int64, image: CGImage)?
-    private var nextFrame: (ptsUs: Int64, image: CGImage)?
+    private var nextSeq: UInt64 = 0
+    private var currentRaw: RawSample?
+    private var nextRaw: RawSample?
+    private var materialized: (seq: UInt64, image: CGImage)?
     private var exhausted = false
+
+    public private(set) var materializedFrameCount: Int = 0
+    public private(set) var skippedSampleCount: Int = 0
 
     public static func create(url: URL, startOffsetUs: Int64) async throws -> SequentialVideoFrameCursor {
         let asset = AVURLAsset(url: url)
@@ -69,6 +82,9 @@ public final class SequentialVideoFrameCursor {
     }
 
     deinit {
+        currentRaw = nil
+        nextRaw = nil
+        materialized = nil
         if reader.status == .reading {
             reader.cancelReading()
         }
@@ -78,19 +94,32 @@ public final class SequentialVideoFrameCursor {
         let mediaTargetUs = sourceUs - startOffsetUs
         guard mediaTargetUs >= 0 else { return nil }
 
-        if currentFrame == nil && !exhausted {
-            currentFrame = try pullNext(context: context)
-            nextFrame = try pullNext(context: context)
+        if currentRaw == nil && !exhausted {
+            currentRaw = try pullNextRaw()
+            nextRaw = try pullNextRaw()
         }
 
-        while let next = nextFrame, next.ptsUs <= mediaTargetUs {
-            currentFrame = next
-            nextFrame = try pullNext(context: context)
+        while let next = nextRaw, next.ptsUs <= mediaTargetUs {
+            if materialized?.seq != currentRaw?.seq {
+                skippedSampleCount += 1
+            }
+            currentRaw = next
+            nextRaw = try pullNextRaw()
         }
-        return currentFrame?.image
+
+        guard let current = currentRaw else { return nil }
+        if let existing = materialized, existing.seq == current.seq {
+            return existing.image
+        }
+        guard let cg = materializeImage(from: current.sampleBuffer, context: context) else {
+            return materialized?.image
+        }
+        materialized = (seq: current.seq, image: cg)
+        materializedFrameCount += 1
+        return cg
     }
 
-    private func pullNext(context: CIContext) throws -> (Int64, CGImage)? {
+    private func pullNextRaw() throws -> RawSample? {
         guard !exhausted else { return nil }
 
         while reader.status == .reading {
@@ -98,18 +127,7 @@ public final class SequentialVideoFrameCursor {
                 break
             }
             // 跳过无图像缓冲的同步/元数据样本，避免永久冻结在上一帧。
-            guard let pb = CMSampleBufferGetImageBuffer(sb) else {
-                continue
-            }
-            var ci = CIImage(cvPixelBuffer: pb)
-            if !ciTransform.isIdentity {
-                ci = ci.transformed(by: ciTransform)
-                ci = ci.transformed(by: CGAffineTransform(
-                    translationX: -ci.extent.minX,
-                    y: -ci.extent.minY
-                ))
-            }
-            guard let cg = context.createCGImage(ci, from: ci.extent) else {
+            guard CMSampleBufferGetImageBuffer(sb) != nil else {
                 continue
             }
             let pts = CMTimeConvertScale(
@@ -117,7 +135,9 @@ public final class SequentialVideoFrameCursor {
                 timescale: 1_000_000,
                 method: .default
             ).value
-            return (pts, cg)
+            let seq = nextSeq
+            nextSeq &+= 1
+            return RawSample(seq: seq, ptsUs: pts, sampleBuffer: sb)
         }
 
         exhausted = true
@@ -125,5 +145,18 @@ public final class SequentialVideoFrameCursor {
             throw VideoExportError.writerFailed(reader.error?.localizedDescription ?? "解码视频帧失败")
         }
         return nil
+    }
+
+    private func materializeImage(from sampleBuffer: CMSampleBuffer, context: CIContext) -> CGImage? {
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return nil }
+        var ci = CIImage(cvPixelBuffer: pb)
+        if !ciTransform.isIdentity {
+            ci = ci.transformed(by: ciTransform)
+            ci = ci.transformed(by: CGAffineTransform(
+                translationX: -ci.extent.minX,
+                y: -ci.extent.minY
+            ))
+        }
+        return context.createCGImage(ci, from: ci.extent)
     }
 }

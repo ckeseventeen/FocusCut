@@ -83,23 +83,7 @@ public enum VideoExporter {
         }
 
         try ExportService.validateOutputURL(outputURL, package: package)
-        let redactions = try package.loadRedactions()
-        let callouts = try package.loadCallouts()
-        let needsTranscript = project.style.subtitlesBurnEnabled || project.style.chapterBarEnabled
-        let loadedTranscript: Transcript? = (needsTranscript && FileManager.default.fileExists(atPath: package.transcriptJSON.path))
-            ? try package.loadTranscript()
-            : nil
-        let subtitleCues: [SubtitleCue] = project.style.subtitlesBurnEnabled
-            ? (loadedTranscript.map { SubtitleGenerator.generate(transcript: $0, timeline: timeline).cues } ?? [])
-            : []
-        let chapters: [VideoChapter] = project.style.chapterBarEnabled
-            ? ChapterGenerator.generate(
-                timeline: timeline,
-                transcript: loadedTranscript,
-                script: try package.loadScript(),
-                telemetry: try package.loadPrompterTelemetry()
-            )
-            : []
+        let overlays = try ExportOverlayData.load(package: package, project: project, timeline: timeline)
         let manager = FileManager.default
         try manager.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let temporaryURL = ExportFileTransaction.temporaryURL(for: outputURL)
@@ -171,12 +155,24 @@ public enum VideoExporter {
             audioPump = nil
         }
 
-        let screenCursor = try await makeVideoCursor(for: .macScreen, package: package, project: project)
-        let iosCursor = try await makeVideoCursor(for: .iosScreen, package: package, project: project)
-        let cameraCursor = try await makeVideoCursor(for: .camera, package: package, project: project)
-        let staticScreen = MediaTrackImageLoader.loadStaticTrackImage(for: .macScreen, package: package, project: project)
-        let staticIOS = MediaTrackImageLoader.loadStaticTrackImage(for: .iosScreen, package: package, project: project)
-        let staticCamera = MediaTrackImageLoader.loadStaticTrackImage(for: .camera, package: package, project: project)
+        let hasScreenTrack = project.tracks.contains { $0.type == .macScreen || $0.type == .iosScreen }
+        let hasCameraTrack = project.tracks.contains { $0.type == .camera }
+        let isCameraOnly = !hasScreenTrack && hasCameraTrack
+        let hasIOSTrack = project.tracks.contains { $0.type == .iosScreen }
+        let needsMacCursor = !isCameraOnly && keepSegments.contains { seg in
+            (seg.layout ?? .macWithPip) == .macWithPip || !hasIOSTrack
+        }
+        let needsIOSCursor = !isCameraOnly && keepSegments.contains { ($0.layout ?? .macWithPip) == .iosShowcase }
+        let needsCameraCursor = isCameraOnly || (
+            project.style.portraitMode != "off" && keepSegments.contains { ($0.layout ?? .macWithPip) == .macWithPip }
+        )
+
+        let screenCursor = try await makeVideoCursor(for: .macScreen, package: package, project: project, createReader: needsMacCursor)
+        let iosCursor = try await makeVideoCursor(for: .iosScreen, package: package, project: project, createReader: needsIOSCursor)
+        let cameraCursor = try await makeVideoCursor(for: .camera, package: package, project: project, createReader: needsCameraCursor)
+        let staticScreen = needsMacCursor ? MediaTrackImageLoader.loadStaticTrackImage(for: .macScreen, package: package, project: project) : nil
+        let staticIOS = needsIOSCursor ? MediaTrackImageLoader.loadStaticTrackImage(for: .iosScreen, package: package, project: project) : nil
+        let staticCamera = needsCameraCursor ? MediaTrackImageLoader.loadStaticTrackImage(for: .camera, package: package, project: project) : nil
         let customWallpaper = MediaTrackImageLoader.loadCustomWallpaper(for: project.style, in: package)
 
         guard writer.startWriting() else {
@@ -188,7 +184,8 @@ public enum VideoExporter {
 
         let ciContext = CIContext(options: [.useSoftwareRenderer: false])
         let backdropCache = FrameBackdropCache()
-        let smoothedCursor = CursorSmoother.smoothedSamples(from: events)
+        let portraitCache = PortraitRenderCache()
+        let cursorIndex = CursorSmoother.buildIndex(from: events)
         let clock = FrameClock(fps: config.fps)
         let outputSize = CGSize(width: config.width, height: config.height)
         let exportStartedAt = Date()
@@ -243,9 +240,9 @@ public enum VideoExporter {
                         throw VideoExportError.pixelBufferCreationFailed
                     }
 
-                    let activeSubtitle = subtitleCues.isEmpty
+                    let activeSubtitle = overlays.subtitleCues.isEmpty
                         ? nil
-                        : SubtitleGenerator.activeCue(atSourceUs: sourceUs, cues: subtitleCues)?.text
+                        : SubtitleGenerator.activeCue(atSourceUs: sourceUs, cues: overlays.subtitleCues)?.text
                     guard FrameCanvasRenderer.render(
                         into: pb,
                         sourceUs: sourceUs,
@@ -257,14 +254,16 @@ public enum VideoExporter {
                         cameraImage: cameraCG,
                         wallpaperImage: customWallpaper,
                         events: events,
-                        smoothedCursorSamples: smoothedCursor,
+                        smoothedCursorSamples: cursorIndex.samples,
+                        cursorIndex: cursorIndex,
                         portraitQuality: config.portraitQuality,
                         context: ciContext,
                         backdropCache: backdropCache,
-                        redactions: redactions,
-                        callouts: callouts,
+                        portraitCache: portraitCache,
+                        redactions: overlays.redactions,
+                        callouts: overlays.callouts,
                         subtitleText: activeSubtitle,
-                        chapters: chapters
+                        chapters: overlays.chapters
                     ) else {
                         throw VideoExportError.pixelBufferCreationFailed
                     }
@@ -328,7 +327,8 @@ public enum VideoExporter {
     private static func makeVideoCursor(
         for type: TrackType,
         package: ProjectPackage,
-        project: Project
+        project: Project,
+        createReader: Bool
     ) async throws -> SequentialVideoFrameCursor? {
         guard let track = project.tracks.first(where: { $0.type == type }),
               MediaTrackImageLoader.isVideoTrack(track) else {
@@ -338,6 +338,7 @@ public enum VideoExporter {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw VideoExportError.cannotCreateWriter("缺少声明的视频轨文件：\(track.file)")
         }
+        guard createReader else { return nil }
         return try await SequentialVideoFrameCursor.create(url: url, startOffsetUs: track.startOffsetUs)
     }
 }

@@ -6,6 +6,11 @@ import SwiftUI
 /// （EDL 的画面布局类型），同模块内不限定会解析到它。
 struct FlowLayout: SwiftUI.Layout {
 
+    struct Cache {
+        var sizes: [CGSize] = []
+        var proposalWidth: CGFloat = -1
+    }
+
     /// 词与词之间的间距。
     var spacing: CGFloat
     /// 行与行之间的间距。
@@ -16,21 +21,28 @@ struct FlowLayout: SwiftUI.Layout {
         self.lineSpacing = lineSpacing
     }
 
+    func makeCache(subviews: SwiftUI.Layout.Subviews) -> Cache {
+        Cache()
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: SwiftUI.Layout.Subviews) {
+        cache.sizes.removeAll(keepingCapacity: true)
+        cache.proposalWidth = -1
+    }
+
     func sizeThatFits(
         proposal: ProposedViewSize,
         subviews: SwiftUI.Layout.Subviews,
-        cache: inout ()
+        cache: inout Cache
     ) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
-        let itemProposal = maxWidth.isFinite ? ProposedViewSize(width: maxWidth, height: nil) : .unspecified
+        ensureSizes(maxWidth: maxWidth, subviews: subviews, cache: &cache)
         var x: CGFloat = 0
         var y: CGFloat = 0
         var lineHeight: CGFloat = 0
         var widest: CGFloat = 0
 
-        for subview in subviews {
-            let rawSize = subview.sizeThatFits(itemProposal)
-            let size = CGSize(width: min(rawSize.width, maxWidth), height: rawSize.height)
+        for size in cache.sizes {
             if x > 0 && x + size.width > maxWidth {
                 x = 0
                 y += lineHeight + lineSpacing
@@ -48,16 +60,15 @@ struct FlowLayout: SwiftUI.Layout {
         in bounds: CGRect,
         proposal: ProposedViewSize,
         subviews: SwiftUI.Layout.Subviews,
-        cache: inout ()
+        cache: inout Cache
     ) {
-        let itemProposal = ProposedViewSize(width: bounds.width, height: nil)
+        ensureSizes(maxWidth: bounds.width, subviews: subviews, cache: &cache)
         var x = bounds.minX
         var y = bounds.minY
         var lineHeight: CGFloat = 0
 
-        for subview in subviews {
-            let rawSize = subview.sizeThatFits(itemProposal)
-            let size = CGSize(width: min(rawSize.width, bounds.width), height: rawSize.height)
+        for (index, subview) in subviews.enumerated() {
+            let size = cache.sizes[index]
             if x > bounds.minX && x + size.width > bounds.maxX {
                 x = bounds.minX
                 y += lineHeight + lineSpacing
@@ -71,5 +82,21 @@ struct FlowLayout: SwiftUI.Layout {
             x += size.width + spacing
             lineHeight = max(lineHeight, size.height)
         }
+    }
+
+    private func ensureSizes(maxWidth: CGFloat, subviews: SwiftUI.Layout.Subviews, cache: inout Cache) {
+        let sameWidth = (cache.proposalWidth == maxWidth)
+            || (cache.proposalWidth.isFinite && maxWidth.isFinite && abs(cache.proposalWidth - maxWidth) < 0.5)
+        if cache.sizes.count == subviews.count && sameWidth {
+            return
+        }
+        let itemProposal = maxWidth.isFinite ? ProposedViewSize(width: maxWidth, height: nil) : .unspecified
+        cache.sizes.removeAll(keepingCapacity: true)
+        cache.sizes.reserveCapacity(subviews.count)
+        for subview in subviews {
+            let rawSize = subview.sizeThatFits(itemProposal)
+            cache.sizes.append(CGSize(width: min(rawSize.width, maxWidth), height: rawSize.height))
+        }
+        cache.proposalWidth = maxWidth
     }
 }

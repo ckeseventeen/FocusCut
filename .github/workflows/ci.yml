@@ -5,6 +5,7 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -43,6 +44,8 @@ jobs:
             -only-testing:FocusCutAppTests/TimelineAndSettingsTests \
             -only-testing:FocusCutAppTests/RecorderAndLibraryTests \
             -only-testing:FocusCutAppTests/ProposalReviewAndExportTests \
+            -only-testing:FocusCutAppTests/ReviewFixRound2AppTests \
+            -only-testing:FocusCutAppTests/PerformanceOptimizationAppTests \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_IDENTITY="-"
 
@@ -50,5 +53,29 @@ jobs:
         run: |
           ! grep -rEn '^[[:space:]]*import[[:space:]]+(AVFoundation|ScreenCaptureKit|CoreMediaIO|Vision|AVFAudio|VideoToolbox)\b' UI
           ! grep -rEn '@unchecked Sendable|nonisolated\(unsafe\)|@preconcurrency' --include='*.swift' .
-          LONG_FILES=$(find . -name '*.swift' -not -path './.build/*' -not -path './.git/*' -print0 | xargs -0 wc -l | awk '$2 != "total" && $1 > 400 {print $1, $2}')
+          LONG_FILES=$(find . -name '*.swift' -not -path './.build/*' -not -path './build/*' -not -path './.git/*' -print0 | xargs -0 wc -l | awk '$2 != "total" && $1 > 400 {print $1, $2}')
           test -z "$LONG_FILES"
+
+      - name: Package macOS App artifact (unsigned Release CI build)
+        run: |
+          xcodebuild build \
+            -scheme FocusCut \
+            -configuration Release \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/ci-release \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="-"
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/ci-release/Build/Products/Release/FocusCut.app \
+            dist/FocusCut-macOS-unsigned.zip
+          shasum -a 256 dist/FocusCut-macOS-unsigned.zip > dist/FocusCut-macOS-unsigned.zip.sha256
+
+      - name: Upload macOS App artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FocusCut-macOS-unsigned-${{ github.sha }}
+          path: |
+            dist/FocusCut-macOS-unsigned.zip
+            dist/FocusCut-macOS-unsigned.zip.sha256
+          retention-days: 14

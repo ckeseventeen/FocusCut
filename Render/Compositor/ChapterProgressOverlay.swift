@@ -16,13 +16,19 @@ enum ChapterProgressOverlay {
         in cg: CGContext
     ) {
         guard !chapters.isEmpty else { return }
-        let totalOutUs = timeline.segments
-            .filter { $0.status == .keep && $0.range.isOrdered }
-            .reduce(Int64(0)) { $0 + $1.range.durationUs }
+        var totalOutUs: Int64 = 0
+        for segment in timeline.segments where segment.status == .keep && segment.range.isOrdered {
+            totalOutUs += segment.range.durationUs
+        }
         guard totalOutUs > 0 else { return }
 
         let currentOutUs = SubtitleGenerator.mapSourceToOutputUs(sourceUs, timeline: timeline) ?? 0
-        let sorted = chapters.sorted { $0.outputStartUs < $1.outputStartUs }
+        var isSorted = true
+        for idx in 1..<chapters.count where chapters[idx].outputStartUs < chapters[idx - 1].outputStartUs {
+            isSorted = false
+            break
+        }
+        let sorted = isSorted ? chapters : chapters.sorted { $0.outputStartUs < $1.outputStartUs }
 
         let barH = max(28.0, (canvasSize.height * 0.034).rounded())
         let marginX = max(16.0, (canvasSize.width * 0.028).rounded())

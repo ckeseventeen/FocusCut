@@ -1,4 +1,5 @@
 import Foundation
+import os
 import CoreGraphics
 import CoreImage
 import ImageIO
@@ -269,17 +270,29 @@ struct TimelineAndSettingsTests {
         ])
 
         let gifURL = ws.appendingPathComponent("out.gif")
-        var progressCalls = 0
+        let progressCalls = OSAllocatedUnfairLock(initialState: 0)
         let count = try await GIFExporter.exportGIF(
             package: pkg, project: project, timeline: timeline, events: [], outputURL: gifURL, maxWidth: 320, fps: 10
-        ) { _, _, _ in progressCalls += 1 }
+        ) { _, _, _ in
+            progressCalls.withLock { $0 += 1 }
+        }
         #expect(count == 10)
-        #expect(progressCalls <= 5)
+        #expect(progressCalls.withLock { $0 } <= 5)
 
         let src = try #require(CGImageSourceCreateWithURL(gifURL as CFURL, nil))
         let frame = try #require(CGImageSourceCreateImageAtIndex(src, 0, nil))
         let pixel = centerPixelRGB(in: frame)
         #expect(pixel.r < 80 && pixel.g < 80 && pixel.b < 80)
+
+        var noSubProject = project
+        noSubProject.style.subtitlesBurnEnabled = false
+        let noSubURL = ws.appendingPathComponent("out_no_sub.gif")
+        _ = try await GIFExporter.exportGIF(
+            package: pkg, project: noSubProject, timeline: timeline, events: [], outputURL: noSubURL, maxWidth: 320, fps: 10
+        )
+        let noSubSrc = try #require(CGImageSourceCreateWithURL(noSubURL as CFURL, nil))
+        let noSubFrame = try #require(CGImageSourceCreateImageAtIndex(noSubSrc, 0, nil))
+        #expect(bottomBandBytes(in: frame) != bottomBandBytes(in: noSubFrame))
 
         // 损坏 redactions.json 时 VideoExporter 必须报错中止，不能静默导出裸画面
         try Data("{corrupt".utf8).write(to: pkg.redactionsJSON)
@@ -340,5 +353,17 @@ struct TimelineAndSettingsTests {
         )!
         ctx.draw(image, in: CGRect(x: -image.width / 2, y: -image.height / 2, width: image.width, height: image.height))
         return (pixel[0], pixel[1], pixel[2])
+    }
+
+    private func bottomBandBytes(in image: CGImage) -> [UInt8] {
+        let w = image.width
+        let h = max(1, Int((Double(image.height) * 0.35).rounded()))
+        var buffer = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = CGContext(
+            data: &buffer, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: image.height))
+        return buffer
     }
 }

@@ -44,8 +44,10 @@ final class AppRuntimeBridge {
     var transcriptionTask: Task<Void, Never>?
     var llmRoughCutTask: Task<Void, Never>?
     var openProjectTask: Task<Void, Never>?
+    var integrityVerifyTask: Task<Void, Never>?
     var importTask: Task<Void, Never>?
 
+    var openProjectGeneration: UInt64 = 0
     var exportGeneration: UInt64 = 0
     var transcriptionGeneration: UInt64 = 0
     var llmRoughCutGeneration: UInt64 = 0
@@ -209,6 +211,10 @@ final class AppRuntimeBridge {
     }
 
     func cancelActiveEditorTasks() {
+        openProjectGeneration &+= 1
+        integrityVerifyTask?.cancel()
+        integrityVerifyTask = nil
+
         transcriptionGeneration &+= 1
         transcriptionTask?.cancel()
         transcriptionTask = nil
@@ -231,56 +237,35 @@ final class AppRuntimeBridge {
     func openProject(at url: URL, initialPlayheadUs: Int64 = 0, autoTranscribe: Bool = false) {
         openProjectTask?.cancel()
         cancelActiveEditorTasks()
+        let generation = openProjectGeneration
         let pkg = ProjectPackage(root: url)
 
         openProjectTask = Task { [weak self] in
             guard let self else { return }
             do {
-                var project = try pkg.loadProject()
-                if project.state != .ready {
-                    _ = try await CrashRecovery.recoverIfNeeded(package: pkg)
-                    self.refreshProjectList()
-                    project = try pkg.loadProject()
-                }
-                guard !Task.isCancelled else { return }
+                var result = try await Task.detached(priority: .userInitiated) {
+                    try Self.loadProjectPayload(package: pkg)
+                }.value
+                guard !Task.isCancelled, self.openProjectGeneration == generation else { return }
 
-                guard project.sourceDurationUs > 0 else {
+                if case .needsRecovery = result {
+                    _ = try await CrashRecovery.recoverIfNeeded(package: pkg)
+                    guard !Task.isCancelled, self.openProjectGeneration == generation else { return }
+                    self.refreshProjectList()
+                    result = try await Task.detached(priority: .userInitiated) {
+                        try Self.loadProjectPayload(package: pkg)
+                    }.value
+                    guard !Task.isCancelled, self.openProjectGeneration == generation else { return }
+                }
+
+                guard case .loaded(let payload) = result else {
                     self.projectListModel.reportError("工程媒体时长为 0，无法打开")
                     return
                 }
 
-                var integrityWarning: String?
-                if FileManager.default.fileExists(atPath: MediaIntegrity.manifestURL(in: pkg).path) {
-                    do {
-                        try MediaIntegrity.verify(in: pkg)
-                    } catch {
-                        integrityWarning = "原始素材完整性校验异常（D4）：\(error.localizedDescription)"
-                    }
-                }
-
-                let timeline: Timeline
-                if FileManager.default.fileExists(atPath: pkg.timelineJSON.path) {
-                    let data = try pkg.loadTimelineData()
-                    let decoded = try JSONDecoder().decode(Timeline.self, from: data)
-                    if EDLValidator.validate(timeline: decoded, sourceDurationUs: project.sourceDurationUs).isValid {
-                        timeline = decoded
-                    } else {
-                        timeline = Self.fallbackTimeline(for: project)
-                    }
-                } else {
-                    timeline = Self.fallbackTimeline(for: project)
-                }
-
-                let transcript: Transcript
-                if FileManager.default.fileExists(atPath: pkg.transcriptJSON.path) {
-                    transcript = try pkg.loadTranscript()
-                } else {
-                    transcript = Transcript(language: "zh", model: "none", words: [])
-                }
-
-                let events: [MouseEvent] = FileManager.default.fileExists(atPath: pkg.mouseEventsJSONL.path)
-                    ? (try pkg.loadMouseEvents()) : []
-
+                let project = payload.project
+                let timeline = payload.timeline
+                let transcript = payload.transcript
                 let loadState: EditorModel.LoadState = transcript.words.isEmpty && transcript.silences.isEmpty
                     ? .empty : .ready
 
@@ -290,14 +275,12 @@ final class AppRuntimeBridge {
                     transcript: transcript,
                     loadState: loadState,
                     package: pkg,
-                    mouseEvents: events
+                    mouseEvents: payload.mouseEvents,
+                    precomputedCursorIndex: payload.cursorIndex
                 )
-                if let integrityWarning {
-                    model.reportPipelineError(integrityWarning)
-                }
 
                 await self.previewWorker.resetCache()
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.openProjectGeneration == generation else { return }
 
                 model.isAudioMuted = self.isPreviewMuted
                 if initialPlayheadUs > 0 {
@@ -331,28 +314,33 @@ final class AppRuntimeBridge {
                 self.schedulePreviewRender()
                 self.requestOpenEditorWindow()
 
+                if payload.hasChecksumsManifest {
+                    self.integrityVerifyTask = Task { [weak self, weak model] in
+                        let failureMessage: String? = await Task.detached(priority: .utility) {
+                            do {
+                                try MediaIntegrity.verify(in: pkg)
+                                return nil
+                            } catch {
+                                return "原始素材完整性校验异常（D4）：\(error.localizedDescription)"
+                            }
+                        }.value
+                        guard let self, let model,
+                              let failureMessage,
+                              !Task.isCancelled,
+                              self.openProjectGeneration == generation else { return }
+                        model.reportPipelineError(failureMessage)
+                    }
+                }
+
                 if autoTranscribe && transcript.words.isEmpty {
                     self.runTranscription()
                 }
             } catch is CancellationError {
                 return
             } catch {
+                guard !Task.isCancelled, self.openProjectGeneration == generation else { return }
                 self.projectListModel.reportError("打开工程失败：\(error.localizedDescription)")
             }
         }
-    }
-
-    private static func fallbackTimeline(for project: Project) -> Timeline {
-        let hasIOSOnly = project.tracks.contains { $0.type == .iosScreen }
-            && !project.tracks.contains { $0.type == .macScreen }
-        let seg = Segment(
-            id: "seg_0001",
-            sourceStartUs: 0,
-            sourceEndUs: project.sourceDurationUs,
-            status: .keep,
-            layout: hasIOSOnly ? .iosShowcase : .macWithPip,
-            audioFadeUs: AppConstants.audioCrossfadeUs
-        )
-        return Timeline(segments: [seg], zooms: [])
     }
 }
